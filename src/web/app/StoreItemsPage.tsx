@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { api } from "./api.ts";
 import { useAsync } from "./ui.ts";
+import { emojiSrc, parseCustomEmoji } from "./ui/Emoji.tsx";
 import {
   Chip,
   Empty,
@@ -71,11 +72,12 @@ function blankItem() {
 
 /** The picture of an item in the list: its image URL, or the emoji as data, in the same square frame. */
 function ItemIcon({ item }: { item: any }) {
-  return item.iconType === "image" ? (
-    <ImageFrame src={item.icon} alt="" size={32} />
-  ) : (
-    <ImageFrame alt="" size={32} className="text-body">
-      {item.icon}
+  if (item.iconType === "image") return <ImageFrame src={item.icon} alt="" size={32} />;
+  // A custom emoji given as `<:name:id>` shows its cached image; `:name:` is the fallback.
+  const custom = parseCustomEmoji(String(item.icon ?? ""));
+  return (
+    <ImageFrame alt="" size={32} className="text-body" src={custom ? emojiSrc(custom.id) : undefined}>
+      {custom ? `:${custom.name ?? "custom"}:` : item.icon}
     </ImageFrame>
   );
 }

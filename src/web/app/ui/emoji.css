@@ -1,0 +1,10 @@
+/* Custom emoji images (ui/Emoji.tsx). A glyph in running text: full colour, no frame, no radius, no
+   shadow, no transition. Sits on the text baseline's middle; width and height come from the element. */
+img.emoji {
+  display: inline-block;
+  vertical-align: middle;
+  object-fit: contain;
+  image-rendering: auto;
+  background: none;
+  border: 0;
+}

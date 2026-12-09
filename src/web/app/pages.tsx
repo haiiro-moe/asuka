@@ -19,6 +19,7 @@ import {
   ChannelMultiSelect,
   ChannelSelect,
   Chip,
+  Emoji,
   Empty,
   ErrorLine,
   Heading,
@@ -34,6 +35,7 @@ import {
   Window,
   useAsync,
   useConfirm,
+  parseCustomEmoji,
 } from "./ui.ts";
 import { Modal } from "./Modal.tsx";
 import { StorePage } from "./StorePage.tsx";
@@ -311,6 +313,17 @@ interface ConfigField {
   pick?: ConfigPick;
 }
 
+/**
+ * The starboard emoji as the dashboard shows it, next to its field. The setting is stored as typed: a
+ * unicode emoji, `<:name:id>` or a bare emoji id. A custom one shows its image; anything else shows nothing
+ * (the field already holds the text).
+ */
+function StarboardEmojiPreview({ value }: { value: string }) {
+  const v = value.trim();
+  const custom = parseCustomEmoji(/^\d{1,25}$/.test(v) ? `custom:${v}` : v);
+  return custom ? <Emoji emoji={`custom:${custom.id}`} name={custom.name} size={24} /> : null;
+}
+
 const CONFIG_FIELDS: ConfigField[] = [
   { key: "starboardChannelId", label: "starboard channel", group: "channels", pick: "channel" },
   { key: "clubListingChannelId", label: "club listing channel", group: "channels", pick: "channel" },
@@ -476,6 +489,7 @@ function ConfigSettingsTab() {
                   type={f.type ?? "text"}
                   hint={f.hint}
                   value={String(data[f.key] ?? "")}
+                  trailing={f.key === "starboardEmoji" ? <StarboardEmojiPreview value={String(data[f.key] ?? "")} /> : undefined}
                   onChange={(v) =>
                     setData({
                       ...data,
