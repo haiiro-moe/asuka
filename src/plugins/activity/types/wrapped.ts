@@ -40,6 +40,12 @@ export interface WrappedData {
   /** The UTC hour (0-23) the member sent the most messages in; null without messages. */
   busiestHour: number | null;
   /**
+   * The member's messages in each UTC hour of the day, 24 counts (index 0 =
+   * 00:00-00:59 UTC), for the busiest-hour chart. Absent on snapshots built
+   * before December 2026.
+   */
+  hourlyMessages?: number[];
+  /**
    * The UTC weekday the member sent the most messages on, as a lowercase name
    * (`monday` to `sunday`); null without messages.
    */
@@ -125,8 +131,11 @@ export interface WrappedTitle {
 
 /**
  * The whole server's year: the public server Wrapped at `/wrapped/s/<token>`.
- * Only three kinds of people are named: the best pair, the best club's
- * founder and the president.
+ * Members are named only in the year's records: the best pair, the best club's
+ * founder, who sent the first message, who was in the longest call and the
+ * author of the most reacted message (and, on snapshots from before December
+ * 2026, the president). Every field added in December 2026 is optional, so
+ * older stored snapshots still load.
  */
 export interface ServerWrapped {
   /** The UTC calendar year. */
@@ -143,7 +152,7 @@ export interface ServerWrapped {
   speakers: number;
   /** Hours spent in voice by everyone, one decimal; null while voice is not ready. */
   voiceHours: number | null;
-  /** Up to three emoji, most used first (text and reactions merged). */
+  /** Up to five emoji (three on snapshots before December 2026), most used first (text and reactions merged). */
   topEmoji: { emoji: string; name: string | null; count: number }[];
   /** The guild's custom emoji nobody used that year. */
   unusedCustomEmoji: number;
@@ -151,6 +160,11 @@ export interface ServerWrapped {
   topChannels: { channelId: string; name: string | null; parentName: string | null; count: number }[];
   /** UTC hour with the most messages; null without messages. */
   busiestHour: number | null;
+  /**
+   * The server's messages in each UTC hour of the day, 24 counts (index 0 =
+   * 00:00-00:59 UTC), for the busiest-hour chart. Absent on older snapshots.
+   */
+  hourlyMessages?: number[];
   /** UTC weekday with the most messages, lowercase; null without messages. */
   busiestWeekday: string | null;
   /**
@@ -180,21 +194,32 @@ export interface ServerWrapped {
   busiestDay?: ServerDay | null;
   /** The UTC day with the fewest messages among days with at least one; absent on older snapshots. */
   quietestDay?: ServerDay | null;
-  /** The UTC day on which the most distinct members sent a message. */
+  /** The UTC day on which the most distinct members sent a message (ties: the earliest). */
   mostTalkersDay?: { date: string; talkers: number } | null;
-  /** The longest run of consecutive UTC days that each had at least one message. */
+  /** The longest run of consecutive UTC days that each had at least one message (`from`/`to` as `YYYY-MM-DD`, both inclusive; ties: the earliest). */
   longestRun?: { days: number; from: string; to: string } | null;
-  /** The UTC hour (0-23) with the fewest messages; null without messages. */
+  /** The UTC hour (0-23) with the fewest messages, an hour with none counting as fewest (ties: the earliest); null without messages. */
   quietestHour?: number | null;
   /** Every emoji use that year (text and reactions merged). */
   totalEmojiUses?: number;
-  /** The custom emoji whose use rose most from the first half of the elapsed year to the second. */
+  /**
+   * The custom emoji whose use rose most (`secondHalf - firstHalf`) from the first half of the elapsed
+   * year to the second, among custom emoji used at least 20 times; text and reactions merged.
+   */
   emojiOfTheYear?: { emoji: string; name: string | null; firstHalf: number; secondHalf: number } | null;
-  /** The longest closed voice call; null while voice is not ready or when there was none. */
+  /**
+   * The longest voice call: a stretch in which one voice channel held at least two members without a
+   * break (a segment still open counts to its last heartbeat). `names` are everyone in the channel
+   * during it, by id order. Null while voice is not ready or when two members never overlapped.
+   */
   longestCall?: { minutes: number; names: (string | null)[] } | null;
   /** Who sent the year's first message and when (never what it said). */
   firstMessage?: { name: string | null; at: number } | null;
-  /** The channel whose share of server messages rose most between the two halves of the elapsed year. */
+  /**
+   * The channel whose share of server messages rose most between the two halves of the elapsed year
+   * (split at a UTC day), among channels with at least 500 messages. A thread is a channel of its own,
+   * with its parent's name. Shares are fractions from 0 to 1 (`0.125` = 12.5%; the page prints `round(x * 100)%`).
+   */
   risingChannel?: { name: string | null; parentName: string | null; fromShare: number; toShare: number } | null;
   /** The most reacted message of the year, in full; null when none could be shown. */
   mostReactedMessage?: MostReactedMessage | null;

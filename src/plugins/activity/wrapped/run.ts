@@ -50,7 +50,7 @@ import { sendWrappedDmDetailed } from "./dm.ts";
 import { getWrappedLink, linkUrl, upsertWrappedLink } from "./links.ts";
 import { isOptedIn, optedInCount } from "./optin.ts";
 import {
-  buildServerWrapped,
+  buildServerSnapshot,
   getOrCreateServerToken,
   getServerRow,
   serverWrappedDeps,
@@ -567,14 +567,15 @@ async function processMembers(job: { id: number; year: number; members: string[]
 
 /**
  * Build and store the server Wrapped once per processing step, with names from
- * the guild cache. The year's token is kept. A year already announced keeps
- * the snapshot it was announced with.
+ * the guild cache, the run's year aggregates (clubs, the message scan) and the
+ * year's most reacted message (`buildServerSnapshot`). The year's token is kept.
+ * A year already announced keeps the snapshot it was announced with.
  */
 async function storeServerSnapshot(ctx: BotContext, year: number, shared: WrappedShared): Promise<void> {
   // Once announced, the public story never changes.
   if (getServerRow(year)?.announcedAt != null) return;
   const deps = await serverWrappedDeps(ctx);
-  const data = buildServerWrapped(year, { ...deps, clubs: shared.clubs, terms: shared.terms, voiceReady: shared.voiceReady });
+  const data = await buildServerSnapshot(year, { ...deps, clubs: shared.clubs, scan: shared.scan, voiceReady: shared.voiceReady });
   if (data) storeServerWrapped(year, data);
   else getOrCreateServerToken(year);
 }

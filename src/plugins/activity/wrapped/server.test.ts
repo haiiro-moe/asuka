@@ -114,7 +114,7 @@ test("bestPair is named whatever the members chose: neither, one or both opted i
   });
 });
 
-test("bestClub names its founder; president names whoever held the chair longest", () => {
+test("bestClub names its founder; the president is no longer part of the server story", () => {
   seed();
   db.insert(schema.clubs).values({ id: 1, name: "club one", ownerId: "founder", status: "approved", channelId: "c2" }).run();
   db.insert(schema.clubMembers).values({ clubId: 1, userId: "a", accepted: 1 }).run();
@@ -131,11 +131,8 @@ test("bestClub names its founder; president names whoever held the chair longest
 
   const s = buildServerWrapped(2026, { names })!;
   expect(s.bestClub).toEqual({ name: "club one", founderName: "name-founder", members: 2, messages: 3 });
-  expect(s.president!.name).toBe("name-p2");
-  expect(s.president!.terms).toBe(1);
-  // Election 2 started in 2026 (election 1 in 2025); p2 and p1 stood in it.
-  expect(s.president!.elections).toBe(1);
-  expect(s.president!.candidates).toBe(2);
+  // Someone held the chair, but the server snapshot no longer carries a president.
+  expect(s.president).toBeUndefined();
 });
 
 test("a run builds the server snapshot and keeps the server token on a rerun", async () => {
