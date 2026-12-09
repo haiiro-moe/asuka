@@ -14,7 +14,7 @@ import type {
   ServerWrappedResponse,
 } from "../types/wrapped.ts";
 import {
-  buildServerWrapped,
+  buildServerSnapshot,
   getOrCreateServerToken,
   getServerRow,
   getServerWrappedByToken,
@@ -391,7 +391,7 @@ const getServerLink: ApiRoute = {
     const year = yearParam(req);
     if (year === null) return error(400, "bad year");
     if (!getServerRow(year)?.data) {
-      const data = buildServerWrapped(year, await serverWrappedDeps(ctx));
+      const data = await buildServerSnapshot(year, await serverWrappedDeps(ctx));
       if (!data) return error(404, "nothing happened that year");
       storeServerWrapped(year, data);
     }
