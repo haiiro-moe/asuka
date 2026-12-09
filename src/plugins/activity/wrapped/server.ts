@@ -33,6 +33,7 @@ import type { ClubYearStats } from "./extras.ts";
 import { VOICE_OVERLAP_SECONDS_PER_POINT } from "./data.ts";
 import { newToken } from "./links.ts";
 import { fetchMostReactedMessage } from "./message-of-the-year.ts";
+import type { MessageSource } from "./message-of-the-year.ts";
 import { getPreviewServerByToken } from "./preview.ts";
 import { yearScan } from "./titles.ts";
 
@@ -69,6 +70,8 @@ export interface ServerWrappedDeps {
   clubs?: ClubYearStats[];
   /** The year's message scan a run already made (`WrappedShared.scan`); made here when left out. */
   scan?: YearScan;
+  /** Where to fetch the most reacted message from (the bot client and guild); left out, that field stays null. */
+  messageSource?: MessageSource;
   /** The current time, unix seconds, for the halves of the elapsed year (default now). */
   now?: number;
 }
@@ -253,7 +256,7 @@ export async function buildServerSnapshot(year: number, deps: ServerWrappedDeps 
   const data = buildServerWrapped(year, deps);
   if (!data) return null;
   try {
-    data.mostReactedMessage = await fetchMostReactedMessage(year);
+    data.mostReactedMessage = await fetchMostReactedMessage(year, deps.messageSource);
   } catch (err) {
     console.error("[wrapped] the most reacted message could not be fetched:", err);
     data.mostReactedMessage = null;
@@ -340,6 +343,7 @@ export async function serverWrappedDeps(ctx: BotContext): Promise<ServerWrappedD
   if (guild.members.cache.size < guild.memberCount) await guild.members.fetch().catch(() => null);
   return {
     guildEmojiIds: [...guild.emojis.cache.keys()],
+    messageSource: { client: ctx.client, guildId: ctx.guildId },
     names: {
       member: (id) => guild.members.cache.get(id)?.displayName ?? ctx.client.users.cache.get(id)?.displayName ?? null,
       channel: (id) => {

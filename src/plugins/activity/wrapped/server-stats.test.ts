@@ -177,6 +177,12 @@ test("buildServerSnapshot adds the most reacted message, and a failed fetch leav
   spyOn(motY, "fetchMostReactedMessage").mockResolvedValue(message);
   expect((await buildServerSnapshot(2026, { names }))!.mostReactedMessage).toEqual(message);
 
+  // The bot's Discord source reaches the fetch, so a real run can read the message.
+  const messageSource = { client: {} as never, guildId: "g1" };
+  const spy = spyOn(motY, "fetchMostReactedMessage").mockResolvedValue(message);
+  await buildServerSnapshot(2026, { names, messageSource });
+  expect(spy).toHaveBeenLastCalledWith(2026, messageSource);
+
   spyOn(motY, "fetchMostReactedMessage").mockRejectedValue(new Error("discord down"));
   const err = spyOn(console, "error").mockImplementation(() => {});
   expect((await buildServerSnapshot(2026, { names }))!.mostReactedMessage).toBeNull();
