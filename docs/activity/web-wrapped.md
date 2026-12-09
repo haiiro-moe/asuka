@@ -124,7 +124,7 @@ the press.
 The key listener is on `window` and removed on unmount; it ignores keys with Ctrl, Alt or Meta and
 keys typed into a field.
 
-**Autoplay**: `tick` once a second (`STEP_MS`); after `STEPS_PER_SLIDE` (6) steps the story moves on.
+**Autoplay**: `tick` once a second (`STEP_MS`); after `STEPS_PER_SLIDE` (6) steps the story moves on. It holds while a video or audio file with controls is playing on the slide (`mediaIsPlaying`, checked on every step, so a slide change or a pause lets it go on); a looping clip without controls never holds it.
 It stops on the last slide, does nothing while paused and holds while the tab is hidden. Moving by
 hand keeps the pause as it was.
 

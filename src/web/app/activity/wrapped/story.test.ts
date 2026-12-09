@@ -4,6 +4,7 @@ import {
   STEPS_PER_SLIDE,
   TITLES_SHOWN,
   classifyTap,
+  mediaIsPlaying,
   emojiName,
   hasDays,
   hasRecords,
@@ -475,5 +476,36 @@ describe("preview marker", () => {
   test("previewLine is a narrator line only for a preview", () => {
     expect(previewLine(true)).toBe("A preview for the admin, not sent to anyone.");
     expect(previewLine(false)).toBeNull();
+  });
+});
+
+describe("mediaIsPlaying", () => {
+  const media = (extra: Partial<{ paused: boolean; ended: boolean; loop: boolean; controls: boolean }> = {}) => ({
+    paused: false,
+    ended: false,
+    loop: false,
+    controls: true,
+    ...extra,
+  });
+  const root = (...items: ReturnType<typeof media>[]) => ({ querySelectorAll: () => items });
+
+  test("is false with no slide area or no media", () => {
+    expect(mediaIsPlaying(null)).toBe(false);
+    expect(mediaIsPlaying(root())).toBe(false);
+  });
+
+  test("holds while a video or audio file with controls plays", () => {
+    expect(mediaIsPlaying(root(media()))).toBe(true);
+    expect(mediaIsPlaying(root(media({ paused: true }), media()))).toBe(true);
+  });
+
+  test("lets autoplay go on when media is paused or has ended", () => {
+    expect(mediaIsPlaying(root(media({ paused: true })))).toBe(false);
+    expect(mediaIsPlaying(root(media({ ended: true })))).toBe(false);
+  });
+
+  test("a looping clip or one without controls never holds the story", () => {
+    expect(mediaIsPlaying(root(media({ loop: true })))).toBe(false);
+    expect(mediaIsPlaying(root(media({ controls: false })))).toBe(false);
   });
 });

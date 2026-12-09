@@ -19,6 +19,7 @@ import { MessageView } from "./MessageView.tsx";
 import {
   SERVER_EMOJI_SHOWN,
   STEP_MS,
+  mediaIsPlaying,
   TITLES_SHOWN,
   capitalise,
   classifyTap,
@@ -115,7 +116,7 @@ export interface StoryFrameProps<T extends string> {
 }
 
 /**
- * The story player. Autoplay moves one step a second, six steps a slide, and can be paused (and holds
+ * The story player. Autoplay moves one step a second, six steps a slide, and can be paused (and holds while a video or audio file plays, and
  * while the tab is hidden); the progress bar fills in those steps. A tap on the left 35% of the slide
  * goes back and anywhere else goes on, decided by {@link classifyTap} so a scroll or a drag is never
  * read as a tap; the slide itself scrolls when it is taller than its box. Real `previous slide` and
@@ -135,11 +136,12 @@ export function StoryFrame<T extends string>({ label, who, slides, render, cardU
   const scrollRef = useRef<HTMLDivElement>(null);
   const downRef = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
 
-  // Autoplay: one step a second, never under reduced motion, held while the tab is hidden.
+  // Autoplay: one step a second, never under reduced motion, held while the tab is hidden or media plays.
   useEffect(() => {
     if (reduced || state.paused) return;
     const t = setInterval(() => {
-      if (!document.hidden) setState((s) => tick(s, count));
+      // Hold while a viewer is playing a video or audio file on the slide (the message slide).
+      if (!document.hidden && !mediaIsPlaying(areaRef.current)) setState((s) => tick(s, count));
     }, STEP_MS);
     return () => clearInterval(t);
   }, [reduced, state.paused, count]);

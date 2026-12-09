@@ -444,3 +444,31 @@ export function storyLabel(year: number, preview: boolean, kind: "member" | "ser
 export function previewLine(preview: boolean): string | null {
   return preview ? "A preview for the admin, not sent to anyone." : null;
 }
+
+/** The part of an `HTMLMediaElement` that {@link mediaIsPlaying} reads. */
+export interface MediaLike {
+  /** True while the media is paused. */
+  paused: boolean;
+  /** True once the media has played to its end. */
+  ended: boolean;
+  /** True for a looping clip. */
+  loop: boolean;
+  /** True when the viewer has playback controls on it. */
+  controls: boolean;
+}
+
+/**
+ * Whether the viewer is playing a video or audio file on the slide, so autoplay should hold. Only
+ * media with controls that is playing and not looping counts: a looping, control-less clip (a GIF
+ * shown as video) never holds the story. Media that has stopped, ended or been paused lets autoplay
+ * go on, and a slide change that removes the element does the same, since nothing is found.
+ *
+ * @param root - The slide area, or null before it is mounted; anything with `querySelectorAll`.
+ */
+export function mediaIsPlaying(root: { querySelectorAll(selector: string): Iterable<MediaLike> } | null): boolean {
+  if (!root) return false;
+  for (const el of root.querySelectorAll("video, audio")) {
+    if (el.controls && !el.paused && !el.ended && !el.loop) return true;
+  }
+  return false;
+}
