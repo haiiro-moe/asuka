@@ -230,7 +230,7 @@ smaller tables (reactions, mentions, emoji, voice). On the production copy (178,
 | **Milestones** | | | |
 | `milestone-<n>` | the 1,000th message (and so on) | wrote the server's n-th message of the year, for n = 1,000, 5,000, 10,000, 25,000, 50,000, 100,000, 250,000, 500,000, 1,000,000 ... up to the year's total (`milestonePositions`); one title per milestone | 100 messages |
 | **Most reacted** | | | |
-| `most-reacted-1` ... `most-reacted-5` | most reacted message, 2nd most reacted message, ... | the author of the year's 1st to 5th most reacted message (`rankReactedMessages`: distinct members with a live reaction, the author not counted, ties to the older message); no message text is read or shown | 100 messages; the message needs 3 reactors (`MIN_REACTORS`) |
+| `most-reacted-1` ... `most-reacted-5` | most reacted message, 2nd most reacted message, ... | the author of the year's 1st to 5th most reacted message (`rankReactedMessages` with `requireAuthor`: distinct members with a live reaction, the author not counted; ties by total reactions, then distinct emoji, then the older message; messages with no known author are left out); no message text is read or shown | 100 messages; the message needs 3 reactors (`MIN_REACTORS`) |
 | **Only you** | | | |
 | `only-quietest-day` | alone on the quietest day | the only member who wrote on the server's quietest day with a message (ties: the earliest) | 100 messages |
 | `never-emoji` | no emoji | the only member with 100+ messages who never used an emoji, in text or as a reaction | 100 messages |

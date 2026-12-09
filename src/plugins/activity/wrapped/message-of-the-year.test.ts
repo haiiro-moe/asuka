@@ -114,7 +114,7 @@ describe("pickMostReactedMessage", () => {
       { messageId: "m-private", reason: "not a public channel" },
       { messageId: "m-deleted", reason: "message unavailable" },
       { messageId: "m-throws", reason: "error: boom" },
-      { messageId: "m-system", reason: "system message" },
+      { messageId: "m-system", reason: expect.stringMatching(/^system message \(type \d+\)$/) },
       { messageId: "m-left", reason: "author is not a member" },
       { messageId: "m-media", reason: expect.stringContaining("media: x.png could not be cached") },
       { messageId: "m-empty", reason: "nothing to show" },

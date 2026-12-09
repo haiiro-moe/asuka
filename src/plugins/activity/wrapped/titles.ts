@@ -410,21 +410,26 @@ function firstsAndMilestones(
 /**
  * The authors of the year's 1st to 5th most reacted messages
  * (`rankReactedMessages`: distinct reactors, the author excluded; ties by
- * message id). No message text is read or shown.
+ * total reactions, then distinct emoji, then the older message). Only messages
+ * with a known author rank here, since a title goes to a member. No message text
+ * is read or shown.
  *
  * @param year - The UTC calendar year.
  * @param talkers - Members with {@link MIN_MESSAGES} messages.
  */
 function mostReactedTitles(year: number, talkers: Set<string>): TitleAward[] {
-  return rankReactedMessages(year, MOST_REACTED_TITLES)
-    .map((c, i) => ({ c, place: i + 1 }))
-    .filter(({ c }) => c.reactions >= MIN_REACTORS && talkers.has(c.authorId))
-    .map(({ c, place }) => ({
+  const awards: TitleAward[] = [];
+  rankReactedMessages(year, MOST_REACTED_TITLES, { requireAuthor: true }).forEach((c, i) => {
+    const place = i + 1;
+    if (c.authorId === null || c.reactions < MIN_REACTORS || !talkers.has(c.authorId)) return;
+    awards.push({
       key: `most-reacted-${place}`,
       label: place === 1 ? "most reacted message" : `${ordinal(place)} most reacted message`,
       detail: `${num(c.reactions)} members reacted, the ${place === 1 ? "most" : `${ordinal(place)} most`} in ${year}`,
       winners: [c.authorId],
-    }));
+    });
+  });
+  return awards;
 }
 
 /**

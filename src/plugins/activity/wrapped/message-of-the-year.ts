@@ -159,7 +159,7 @@ async function tryCandidate(
 
   const raw = await lookup.message(c.channelId, c.messageId);
   if (!raw || raw.id !== c.messageId) return "message unavailable";
-  if (!SHOWN_MESSAGE_TYPES.has(raw.type ?? 0)) return "system message";
+  if (!SHOWN_MESSAGE_TYPES.has(raw.type ?? 0)) return `system message (type ${raw.type ?? 0})`;
 
   let authorName: string | null;
   let avatarUrl: string | null;
@@ -338,7 +338,12 @@ export async function fetchMostReactedMessage(
   const { found, tried } = await pickMostReactedMessage(candidates, lookup, options);
   const passed = tried.filter((t) => t.reason !== null);
   if (passed.length > 0) {
-    console.info(`[wrapped] most reacted message ${year}: passed over ${passed.map((t) => `${t.messageId} (${t.reason})`).join(", ")}`);
+    const byId = new Map(candidates.map((c) => [c.messageId, c]));
+    const line = passed.map((t) => {
+      const c = byId.get(t.messageId);
+      return `${t.messageId} in ${c?.channelId ?? "?"} with ${c?.reactions ?? "?"} reactors (${t.reason})`;
+    });
+    console.info(`[wrapped] most reacted message ${year}: passed over ${line.join("; ")}`);
   }
   return found;
 }

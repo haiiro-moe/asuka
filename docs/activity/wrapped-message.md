@@ -50,8 +50,18 @@ At most **15** are tried, most reacted first. The first one that passes every ch
 6. Every file of the message itself can be cached (below).
 7. It has something to show.
 
-Why each candidate was passed over is logged once (`[wrapped] most reacted message <year>: passed over
-...`), never stored. When none of the 15 passes, the field is null and the slide is skipped.
+Why each candidate was passed over is logged once, with its channel, its number of reactors and the reason
+(`[wrapped] most reacted message <year>: passed over <id> in <channel> with <n> reactors (<reason>); ...`; a
+system message also names the Discord type number), never stored. When none of the 15 passes, the field is
+null and the slide is skipped.
+
+The candidates come from `rankReactedMessages` (`queries/wrapped/reacted.ts`): the year's messages by the
+number of distinct members with a live reaction, the author not counted. Equal counts break in three steps:
+more reactions in total (every emoji), then more distinct emoji, then the older message, so the order never
+changes between runs. A message with no known author, which is a bot's or a webhook's (the log records no
+author for those), ranks like any other here; the five personal titles leave such messages out, since a title
+goes to a member. Ballot-box reactions are not counted at all: on an election candidate's card they are votes, and
+that card is a bot's message.
 
 ## What is stored
 

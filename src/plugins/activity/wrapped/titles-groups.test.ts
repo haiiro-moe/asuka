@@ -215,6 +215,56 @@ describe("most reacted", () => {
     expect(rankReactedMessages(2026, 5).map((c) => c.messageId)).toEqual(["ma", "mc"]);
   });
 
+  test("equal reactors: more reactions in total win, then more distinct emoji, then the older message", () => {
+    const t = at("2026-03-02T12:00:00Z");
+    for (const id of ["m1", "m2", "m3", "m4"]) recordMessage(msg("u1", t, { messageId: id }));
+    // Every message below has the same two reactors, r1 and r2.
+    // m1 (oldest): one emoji each, 2 reactions in total.
+    react("m1", "r1", "u1", t + 5, "😂");
+    react("m1", "r2", "u1", t + 5, "😂");
+    // m2: r1 used two emoji, 3 in total, 2 distinct emoji.
+    react("m2", "r1", "u1", t + 5, "😂");
+    react("m2", "r1", "u1", t + 5, "🔥");
+    react("m2", "r2", "u1", t + 5, "😂");
+    // m3: 3 in total too, but 3 distinct emoji, so it beats m2.
+    react("m3", "r1", "u1", t + 5, "😂");
+    react("m3", "r1", "u1", t + 5, "🔥");
+    react("m3", "r2", "u1", t + 5, "⭐");
+    // m4 is a copy of m2 sent later: same counts, so the older m2 comes first.
+    react("m4", "r1", "u1", t + 5, "😂");
+    react("m4", "r1", "u1", t + 5, "🔥");
+    react("m4", "r2", "u1", t + 5, "😂");
+    expect(rankReactedMessages(2026, 4).map((c) => [c.messageId, c.reactions])).toEqual([
+      ["m3", 2],
+      ["m2", 2],
+      ["m4", 2],
+      ["m1", 2],
+    ]);
+  });
+
+  test("a bot's message (no known author) can win the server's message but never a title", () => {
+    seedReactions();
+    const sent = at("2026-04-01T12:00:00Z");
+    const botId = ((BigInt(sent) * 1000n - 1420070400000n) << 22n).toString();
+    for (const r of ["r1", "r2", "r3", "r4", "r5", "r6"]) react(botId, r, null, sent + 5);
+    // The server's pick (the default) lets it rank first; with an author required it is not there.
+    expect(rankReactedMessages(2026, 1)).toEqual([{ messageId: botId, channelId: "c1", authorId: null, reactions: 6 }]);
+    expect(rankReactedMessages(2026, 1, { requireAuthor: true }).map((c) => c.messageId)).toEqual(["ma"]);
+    // It does not take a title place from the members' messages.
+    expect(awardOf("most-reacted-1")?.winners).toEqual(["u1"]);
+  });
+
+  test("ballots on an election card are votes, not reactions: they do not count", () => {
+    seedReactions();
+    const sent = at("2026-04-02T12:00:00Z");
+    const card = ((BigInt(sent) * 1000n - 1420070400000n) << 22n).toString();
+    for (const r of ["r1", "r2", "r3", "r4", "r5", "r6", "r7"]) react(card, r, null, sent + 5, "\u{1F5F3}");
+    for (const r of ["r1", "r2", "r3", "r4", "r5", "r6", "r7"]) react(card, r, null, sent + 6, "\u{1F5F3}️");
+    expect(rankReactedMessages(2026, 1).map((c) => c.messageId)).toEqual(["ma"]);
+    react(card, "r1", null, sent + 7, "🔥"); // a real reaction on the same card still counts
+    expect(rankReactedMessages(2026, 5).find((c) => c.messageId === card)?.reactions).toBe(1);
+  });
+
   test("a message the log never recorded (a bot's) ranks by the time in its id", () => {
     const sent = at("2026-04-01T12:00:00Z");
     const id = ((BigInt(sent) * 1000n - 1420070400000n) << 22n).toString();
