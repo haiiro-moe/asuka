@@ -107,7 +107,7 @@ satori has no emoji font, and `cleanText` strips emoji from text, so an emoji is
   or null when there is none. A throw is treated as null.
 - **Unicode emoji**: no image set (Twemoji, Noto, ...) is bundled, and cards never fetch one at render time.
   `unicodeEmojiDataUri` is the seam and returns null for now, so a unicode emoji shows as its codepoints
-  (`u+1f602`, `emojiLabel`). Adding a set needs an owner decision on which one and its licence.
+  (`u+1f602`, `emojiLabel`; the server card no longer prints codepoints, see "Emoji names on the server card"). Adding a set needs an owner decision on which one and its licence.
 - **Fallback text**: `:name:` for a custom emoji, the codepoints for a unicode one, and on the personal card
   just the use count for a unicode emoji.
 - Sizes: an inline emoji is an 18px image (one text line) with no frame; the big panel title is an 86px
@@ -118,7 +118,7 @@ satori has no emoji font, and `cleanText` strips emoji from text, so an emoji is
 | Card | Emoji | Other |
 |---|---|---|
 | Personal (`renderWrappedCardPng`) | `top emoji` row: the emoji image and `312 uses`; text when it has no image | the `busiest day` row is the member's weekday |
-| Server (`renderWrappedServerCardPng`) | a panel under the stats: the top emoji's image as an 86px title, beside the top five (rank, 18px image, label, uses). No title box without the top emoji's image; no panel without emoji | rows: messages, voices, in voice, busiest hour, busiest weekday, busiest day (date and count, only when the snapshot has `busiestDay`), top channel, best club. The president is never drawn, even on an older snapshot that still carries it |
+| Server (`renderWrappedServerCardPng`) | a panel under the stats: the top emoji's image as an 86px title, beside the top five (rank, 18px image, name, uses), with the top emoji's name centred under the title image. No title column without the top emoji's image; no panel without emoji | rows: messages, voices, in voice, busiest hour, busiest weekday, busiest day (date and count, only when the snapshot has `busiestDay`), top channel, best club. The president is never drawn, even on an older snapshot that still carries it |
 
 `wrappedServerCardHeight(data, titleImage)` takes whether the title image is drawn, so the PNG height is exact.
 The channel post, sign-up message and DMs carry only the banner and the link, so they print neither the top
@@ -163,3 +163,23 @@ Unicode emoji on the Wrapped cards use the Twemoji graphics from the `@twemoji/s
 server card's panel show an image like a custom emoji does. This replaces the "no image set bundled" note
 under "Emoji on cards": the `u+1f602` text now appears only for an emoji Twemoji does not have. The
 graphics are CC BY 4.0 by Twitter, Inc and other contributors; the notice is in `THIRD_PARTY.md`.
+
+## Emoji names on the server card
+
+The server card's emoji panel names its emoji, in IBM VGA 16px (the card's body text, lowercase), not in
+Jacquard:
+
+- **Under the title image:** the top emoji's name, centred under the 86px image. The title column is as wide
+  as its name (at most 22 cells, 176px) so it is never clipped, and `wrappedServerCardHeight` adds the
+  4px gap and one 18px line when the name exists.
+- **In each list row:** image, then the name, then the uses (the name shrinks and ends in an ellipsis when
+  the count is long).
+- **Names** (`emojiName` in `src/core/images/emoji.ts`): a custom emoji uses its stored name, lowercase,
+  without colons, underscores kept, or `custom emoji` when it has none. A unicode emoji uses its English
+  name from the `unicode-emoji-json` package (MIT, see `THIRD_PARTY.md`), lowercase: `face with tears of joy`,
+  `flag japan`, `keycap 7`. The stored key has no U+FE0F and the package's keys usually do, so both sides
+  are compared without U+FE0F and U+FE0E. A skin tone is dropped (`thumbs up` for a toned thumb), since the
+  full name would not fit. A name over 22 characters is cut with an ellipsis. An emoji the data does not
+  know prints no name (never `u+xxxx`).
+- The data file is read from `node_modules` the first time it is needed, as the Twemoji files are, so it
+  does not enter the dashboard bundle. The personal card is unchanged.
