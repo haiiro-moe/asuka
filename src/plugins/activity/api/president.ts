@@ -19,6 +19,12 @@
  * database or the tables: whatever a handler returns is built by a function
  * that cannot return a name or an id. A test reads this file and fails on any
  * other import. See docs/activity/queries-president.md.
+ *
+ * The query runs through a {@link PresidentRunner}. The default one calls the
+ * query here, on the main thread; the read worker installs one that runs the
+ * same query, by name, on its own thread (`../worker/cached.ts`), so a slow
+ * query never stalls the bot. Either way the answer comes out of one of the
+ * five query functions imported below.
  */
 import type { ApiRoute } from "../../../core/plugin.ts";
 import {
@@ -29,9 +35,41 @@ import {
   presidentScope,
   weeklySeries,
 } from "../queries/president.ts";
+import type { PresidentScope } from "../queries/president.ts";
 
-/** A president query: the scope of a request in, a plain object of numbers out. */
-type PresidentQuery = (scope: ReturnType<typeof presidentScope>) => object;
+/** The query behind each route, by the route's last path segment. */
+const QUERIES = {
+  connection,
+  weekly: weeklySeries,
+  groups: groupSizes,
+  engagement,
+  clubs: clubEventHealth,
+} satisfies Record<string, (scope: PresidentScope) => object>;
+
+/** The last path segment of a president route, which names its query. */
+export type PresidentQueryName = keyof typeof QUERIES;
+
+/**
+ * Runs the named president query for a scope and returns its plain object of
+ * numbers. It must run exactly the query {@link QUERIES} maps the name to.
+ */
+export type PresidentRunner = (name: PresidentQueryName, scope: PresidentScope) => Promise<object> | object;
+
+/** The default runner: the query, here and now. */
+const inlineRunner: PresidentRunner = (name, scope) => QUERIES[name](scope);
+
+/** The runner the routes use. */
+let runner: PresidentRunner = inlineRunner;
+
+/**
+ * Choose where the president queries run.
+ *
+ * @param next - A runner that runs the same query by name elsewhere (the read
+ *   worker does), or null to go back to running it inline.
+ */
+export function setPresidentRunner(next: PresidentRunner | null): void {
+  runner = next ?? inlineRunner;
+}
 
 /**
  * Build one president route.
@@ -41,19 +79,19 @@ type PresidentQuery = (scope: ReturnType<typeof presidentScope>) => object;
  * the caller as it is when the server runs in development mode. So the cause
  * goes to the server log and the president gets a fixed message.
  *
- * @param name - Last segment of the path.
- * @param query - The query that answers it.
+ * @param name - Last segment of the path; also names the query.
  * @param now - The clock, or undefined to use the real one.
  * @returns The route. It answers 400 when `?period=` is not `week` or `term`,
- *   without repeating the value it was given, and 500 with
+ *   without repeating the value it was given, 504 with a fixed message when the
+ *   query ran out of time in the read worker, and 500 with
  *   `{ error: "internal error" }` when anything else goes wrong.
  */
-function presidentRoute(name: string, query: PresidentQuery, now: (() => number) | undefined): ApiRoute {
+function presidentRoute(name: PresidentQueryName, now: (() => number) | undefined): ApiRoute {
   return {
     method: "GET",
     path: `/api/activity/president/${name}`,
     access: "president",
-    handle(req) {
+    async handle(req) {
       try {
         const value = new URL(req.url).searchParams.get("period");
         let scope;
@@ -63,8 +101,11 @@ function presidentRoute(name: string, query: PresidentQuery, now: (() => number)
           if (error instanceof RangeError) return Response.json({ error: error.message }, { status: 400 });
           throw error;
         }
-        return Response.json(query(scope));
+        return Response.json(await runner(name, scope));
       } catch (error) {
+        if (error instanceof Error && error.name === "ReadTimeoutError") {
+          return Response.json({ error: "the query took too long, try again in a minute" }, { status: 504 });
+        }
         console.error(`[activity] president ${name} query failed:`, error);
         return Response.json({ error: "internal error" }, { status: 500 });
       }
@@ -83,13 +124,7 @@ function presidentRoute(name: string, query: PresidentQuery, now: (() => number)
  * @returns The five routes, all `access: "president"`.
  */
 export function createPresidentRoutes(now?: () => number): ApiRoute[] {
-  return [
-    presidentRoute("connection", connection, now),
-    presidentRoute("weekly", weeklySeries, now),
-    presidentRoute("groups", groupSizes, now),
-    presidentRoute("engagement", engagement, now),
-    presidentRoute("clubs", clubEventHealth, now),
-  ];
+  return (Object.keys(QUERIES) as PresidentQueryName[]).map((name) => presidentRoute(name, now));
 }
 
 /** The president-tier activity routes, on the real clock. Collected by `../api.ts`. */

@@ -1,9 +1,11 @@
-import { beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import type { ApiContext, ApiRoute } from "../../../core/plugin.ts";
 import { nowSec } from "../../../core/util.ts";
 import { db, initDb, schema } from "../../../db/index.ts";
+import * as queries from "../queries/admin.ts";
 import { recordCommand, recordMessage } from "../record.ts";
 import { adminRoutes, withChannelNames } from "./admin.ts";
+import { clearUserMemo } from "./memo.ts";
 
 /** Find a route by its path after `/api/activity/admin/`. */
 function route(path: string): ApiRoute {
@@ -26,6 +28,7 @@ beforeAll(() => {
 beforeEach(() => {
   db.delete(schema.activityCommands).run();
   db.delete(schema.activityMessages).run();
+  clearUserMemo();
 });
 
 test("every route is an admin GET under /api/activity/admin/", () => {
@@ -104,4 +107,38 @@ test("channels adds name and parentName from the guild's channel cache", async (
 test("withChannelNames takes an injected lookup", () => {
   const rows = [{ channelId: "1", parentChannelId: "2", messages: 1, unansweredPct: 0, medianReplySec: 5 }];
   expect(withChannelNames(rows, (id) => (id === "2" ? "parent" : null))).toEqual([{ ...rows[0]!, name: null, parentName: "parent" }]);
+});
+
+afterAll(() => {
+  clearUserMemo();
+});
+
+test("the heavy views are memoised; the cheap ones are read live on every call", async () => {
+  const heavy = [spyOn(queries, "drift"), spyOn(queries, "channelHealth"), spyOn(queries, "clubsAndEvents"), spyOn(queries, "relations")];
+  const live = [spyOn(queries, "moderationSeries"), spyOn(queries, "repeatOffenders"), spyOn(queries, "newcomers"), spyOn(queries, "economy"), spyOn(queries, "botUsage")];
+  const ctx = { params: {}, session: { userId: "1", role: "admin" }, guildId: "g1", client: fakeClient("g1", {}) } as unknown as ApiContext;
+  try {
+    for (let i = 0; i < 2; i++) {
+      for (const path of ["drift", "channels", "clubs-events", "relations", "moderation", "offenders", "newcomers", "economy", "bot"]) {
+        const res = await route(path).handle(new Request(`http://x/api/activity/admin/${path}?period=year`), ctx);
+        expect(res.status).toBe(200);
+      }
+    }
+    for (const spy of heavy) expect(spy).toHaveBeenCalledTimes(1);
+    for (const spy of live) expect(spy).toHaveBeenCalledTimes(2);
+  } finally {
+    for (const spy of [...heavy, ...live]) spy.mockRestore();
+  }
+});
+
+test("each relations kind is its own memo entry", async () => {
+  const spy = spyOn(queries, "relations");
+  try {
+    await call("relations", "?period=year&kind=replies");
+    await call("relations", "?period=year&kind=mentions");
+    await call("relations", "?period=year&kind=replies");
+    expect(spy.mock.calls.map((c) => c[1])).toEqual(["replies", "mentions"]);
+  } finally {
+    spy.mockRestore();
+  }
 });
