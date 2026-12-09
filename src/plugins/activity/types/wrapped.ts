@@ -160,8 +160,13 @@ export interface ServerWrapped {
   bestPair: { aId: string; aName: string | null; bId: string; bName: string | null; replies: number; voiceHours: number | null } | null;
   /** The approved club with the most messages; null when no club wrote anything. */
   bestClub: { name: string; founderName: string | null; members: number; messages: number } | null;
-  /** Whoever held the chair longest that year; null when nobody did. */
-  president: {
+  /**
+   * Whoever held the chair longest that year; null when nobody did.
+   *
+   * @deprecated No longer built or shown. Snapshots stored before December 2026
+   * still carry it, so the field stays readable but optional.
+   */
+  president?: {
     name: string | null;
     terms: number;
     daysInOffice: number;
@@ -171,6 +176,85 @@ export interface ServerWrapped {
     /** Distinct members who stood in those elections. */
     candidates: number;
   } | null;
+  /** The UTC day with the most messages; absent on older snapshots, null without messages. */
+  busiestDay?: ServerDay | null;
+  /** The UTC day with the fewest messages among days with at least one; absent on older snapshots. */
+  quietestDay?: ServerDay | null;
+  /** The UTC day on which the most distinct members sent a message. */
+  mostTalkersDay?: { date: string; talkers: number } | null;
+  /** The longest run of consecutive UTC days that each had at least one message. */
+  longestRun?: { days: number; from: string; to: string } | null;
+  /** The UTC hour (0-23) with the fewest messages; null without messages. */
+  quietestHour?: number | null;
+  /** Every emoji use that year (text and reactions merged). */
+  totalEmojiUses?: number;
+  /** The custom emoji whose use rose most from the first half of the elapsed year to the second. */
+  emojiOfTheYear?: { emoji: string; name: string | null; firstHalf: number; secondHalf: number } | null;
+  /** The longest closed voice call; null while voice is not ready or when there was none. */
+  longestCall?: { minutes: number; names: (string | null)[] } | null;
+  /** Who sent the year's first message and when (never what it said). */
+  firstMessage?: { name: string | null; at: number } | null;
+  /** The channel whose share of server messages rose most between the two halves of the elapsed year. */
+  risingChannel?: { name: string | null; parentName: string | null; fromShare: number; toShare: number } | null;
+  /** The most reacted message of the year, in full; null when none could be shown. */
+  mostReactedMessage?: MostReactedMessage | null;
+}
+
+/** A UTC calendar day with its message count. */
+export interface ServerDay {
+  /** The day as `YYYY-MM-DD`. */
+  date: string;
+  /** Messages sent that day. */
+  messages: number;
+}
+
+/**
+ * A Discord message kept as plain JSON for display, with every media URL rewritten to our own cache
+ * (`/api/wrapped-media/<sha256>`). Fields follow the Discord API's message object; anything this type
+ * does not name is dropped. `components` holds the Components V2 tree as sent (`type` numbers as in the API).
+ */
+export interface StoredMessage {
+  /** The message id. */
+  id: string;
+  /** Message text with mentions and channel links already turned into plain names. */
+  content: string;
+  /** Message flags, so a Components V2 message can be told apart (`1 << 15`). */
+  flags: number;
+  /** Uploaded files; `url` points at our cache, `kind` is the cached file's broad type. */
+  attachments: {
+    name: string;
+    url: string | null;
+    contentType: string | null;
+    kind: "image" | "video" | "audio" | "file";
+    size: number;
+    width: number | null;
+    height: number | null;
+    description: string | null;
+    /** True when the file was over the size cap and was not cached (`url` is then null). */
+    tooLarge: boolean;
+  }[];
+  /** Embeds as sent, with image-like URLs rewritten to our cache and null when they could not be cached. */
+  embeds: Record<string, unknown>[];
+  /** Stickers: name and our cached image (null when it could not be cached). */
+  stickers: { name: string; url: string | null }[];
+  /** The Components V2 component tree as sent, with media URLs rewritten; empty for a classic message. */
+  components: Record<string, unknown>[];
+}
+
+/** The year's most reacted message and where it came from. */
+export interface MostReactedMessage {
+  /** The message as stored for display. */
+  message: StoredMessage;
+  /** The author's display name. */
+  authorName: string | null;
+  /** The author's avatar, our cached copy; null when it could not be cached. */
+  authorAvatar: string | null;
+  /** The channel's name (a thread's own name). */
+  channelName: string | null;
+  /** Distinct members who reacted, not counting the author. */
+  reactions: number;
+  /** When it was sent, unix seconds. */
+  at: number;
 }
 
 /** What the public `GET /api/activity/wrapped/s/:token` route returns. */

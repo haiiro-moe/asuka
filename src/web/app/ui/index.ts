@@ -18,3 +18,4 @@ export * from "./datetime.ts";
 export * from "./motion.ts";
 export * from "./dither.ts";
 export * from "./blobs.ts";
+export * from "./Emoji.tsx";

@@ -1,6 +1,8 @@
 import type { ApiRoute } from "../../core/plugin.ts";
 import { adminRoutes } from "./api/admin.ts";
 import { backfillRoutes } from "./api/backfill.ts";
+import { emojiRoutes } from "./api/emoji.ts";
+import { mediaRoutes } from "./api/media.ts";
 import { presidentRoutes } from "./api/president.ts";
 import { userRoutes } from "./api/user.ts";
 import { wrappedRoutes } from "./api/wrapped.ts";
@@ -16,4 +18,6 @@ export const activityRoutes: ApiRoute[] = [
   ...adminRoutes,
   ...backfillRoutes,
   ...wrappedRoutes,
+  ...emojiRoutes,
+  ...mediaRoutes,
 ];
