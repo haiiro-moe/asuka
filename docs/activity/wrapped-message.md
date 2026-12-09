@@ -19,6 +19,7 @@ src/plugins/activity/wrapped/message-of-the-year.ts   candidate walk, safeguards
 src/plugins/activity/wrapped/stored-message.ts    API message JSON -> StoredMessage (text, whitelist, media)
 src/plugins/activity/types/stored-message.ts      the stored embed / component / media shapes (types only)
 src/web/app/activity/wrapped/MessageView.tsx      the read-only viewer (+ message-view.css)
+src/web/app/activity/wrapped/MessageSlide.tsx     the message slide: fit, dithered cut, full-size overlay
 ```
 
 `fetchMostReactedMessage(year, ctx)` is called once while the server snapshot is built (a
@@ -171,6 +172,59 @@ message is its component tree only. The foot line reads `★ 42 members reacted`
   type it does not know is a small labelled placeholder, so a new Discord type never breaks the page.
 - Elements a press should not turn into a slide change (videos, audio, links, spoilers) carry
   `data-no-tap`.
+- Media are sized by the stored pixel size (images and videos carry `width`/`height`, so their shape
+  is known before they load), limited to the width, and to `--mv-media-max` when the message slide
+  sets it. They are always `object-fit: contain`: shown whole, never cropped (gallery tiles included).
+
+## The message slide
+
+Story slides never scroll: a scrolling slide would fight the story's vertical swipe. The server
+story's `message` slide is therefore a `fill` slide whose body, `MessageSlide`
+(`src/web/app/activity/wrapped/MessageSlide.tsx`), fits the message to the room the slide actually
+has. The body is a column: the big readout (`31 reactions`), the message frame (`MessageView`) and the
+narrator line.
+
+**Measuring.** In a layout effect (before the first paint) the body measures, in CSS px: its own
+height (the room), the readout, the narrator line, the compact line, the button row, and the
+`MessageView` three times: with no media limit, and with `--mv-media-max` at 96 and at 192. The two
+probes give a line (the frame grows by about one px per px of limit for each media item stacked in a
+column), from which the limit that fills a given room is read (`mediaLimitFor`). It measures again on
+the next frame when the body or the message changes size (a window resize, fonts, video metadata, a
+revealed spoiler).
+
+**Deciding** (`planMessageFit`, pure and unit tested):
+
+| Mode (`data-fit`) | When | Layout |
+|---|---|---|
+| `full` | the message fits as it is, or its media can stay at least 200 px tall and at least two thirds of what they would get under the compact line | readout, frame, narrator line; the media limit set when needed |
+| `compact` | it fits once the readout and the narrator line fold into one line, with media no smaller than 96 px | `» 31 reactions · mika in #general · 2 May 2026`, then the frame with the media scaled to the room |
+| `clip` | it still does not fit (long text, several files, a big Components V2 layout) | the compact line, the frame cut at the bottom of the room, the `view whole message` button |
+
+After a plan is applied the frame is measured once more; if it still overflows (media that do not
+scale linearly) the slide is clipped.
+
+**The cut edge.** A clipped frame ends in a 32 px band in the slide's surface colour, masked by an
+inline SVG (`ditherEdgeMask`): four rows of a 4x4 Bayer pattern in 2 px pixels, 3, 7, 11 and 16 of
+16 cells solid, so the message dissolves into the slide in hard pixels. No gradient, no fade, no blur,
+no request.
+
+**The whole message.** `view whole message` (an InkButton) opens `MessageOverlay`: the haiiro modal
+markup (`.modal-root > .veil + .window.modal`, labelled `view: ~/wrapped/message`) with the message
+at full size. It is rendered in place inside the slide area, not portalled like `Dialog`, so the
+story can see it; it needs no extra host or font, as the story page is already under `.fx`.
+
+- `role="dialog"`, `aria-modal="true"`, `aria-label="the whole message"`; focus starts on the
+  content (so the arrow keys scroll it), Tab and Shift+Tab stay inside, and closing returns focus to
+  the button.
+- Escape, the `close` button in the foot and a press on the veil close it.
+- The window's content is the one scroll container, with `overscroll-behavior: contain`.
+- Its root carries `data-no-tap` (the swipe ignores gestures that start inside it) and
+  `data-story-hold` (the story's autoplay holds while such an element is in the slide area).
+  Pointer, touch and wheel events stop at the root; key events stop there too (through React, so a
+  spoiler inside still opens with Enter), so the arrow keys never change the slide while it is open.
+
+When the message fits, there is no cut and no button. The personal story and the preview page do
+not use this slide.
 
 ## Deleting a stored message or purging the cache
 
@@ -201,7 +255,7 @@ run can stay in the store unreferenced; purging clears them too.
 ```sh
 nix develop -c bun test src/core/media-cache.test.ts src/plugins/activity/api/media.test.ts \
   src/plugins/activity/wrapped/stored-message.test.ts src/plugins/activity/wrapped/message-of-the-year.test.ts \
-  src/web/app/activity/wrapped/MessageView.test.ts
+  src/web/app/activity/wrapped/MessageView.test.ts src/web/app/activity/wrapped/MessageSlide.test.ts
 nix develop -c bun run typecheck
 nix develop -c bun run build:web
 ```
