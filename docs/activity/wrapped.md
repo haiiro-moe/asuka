@@ -26,16 +26,24 @@ The tables (`activity_wrapped_runs`, `activity_wrapped_links`, `activity_wrapped
   everyone is in the data, the stats, the personal links, `/wrapped me` and the server story whether
   or not they opted in, and nobody can opt out of that. The exclusion list (excluded channels) is
   the only way to keep anything out of the data.
-- **Naming on the server story**: only the best pair, the best club's
-  founder and the president are named, whoever opted in. No member's personal snapshot is part of it.
+- **Naming on the server story**: members are named only in the year's records: the best pair, the
+  best club's founder, who sent the first message (never what it said), who was in the longest call
+  and the author of the most reacted message, whoever opted in. No member's personal snapshot is part
+  of it. Snapshots from before December 2026 also name the president; new ones do not.
 - **Years are UTC calendar years**: from 1 Jan 00:00:00 UTC (inclusive) to the next 1 Jan
-  (exclusive). A message at 23:59:59Z on 31 Dec counts for that year.
+  (exclusive). A message at 23:59:59Z on 31 Dec counts for that year. Wrapped runs before the year
+  is over (10-13 December), so a snapshot is the year to date: no row lies in the future, so the
+  calendar bounds and "1 Jan to now" give the same counts. Only figures that split the year in two
+  (the emoji of the year, the rising channel) use the elapsed year (`elapsedYear`: 1 Jan to now, or
+  the whole year once it is over). Nothing is awarded that needs the year to be over.
 - **Threads are channels**: anything ranked by channel groups by the message's own channel. Excluded
   channels, and threads under them, are left out of every number.
 - **Voice needs two whole months of data.** Nothing derived from voice is shown until the voice log
   holds two whole UTC months (`src/plugins/activity/voice-ready.ts`); see "Voice readiness" below.
-- **All aggregation is in SQL** (`group by`, joins, window functions for the median); only one row
-  per member, club, term or emoji comes back to JavaScript.
+- **All aggregation is in SQL** (`group by`, joins, window functions for the median, streaks and
+  runs); only one row per member, club, term, day, hour, channel or emoji comes back to JavaScript.
+  The year's messages are read **once** per run (`yearMessageScan`, below) and that scan serves the
+  message titles and the server story.
 
 ## Code
 
@@ -48,9 +56,12 @@ src/plugins/activity/
     data.ts             buildWrapped, wrappedShared, yearBounds, activeMemberIds, leftMemberIds
     extras.ts           clubYearStats, clubFor, presidencyTermsIn, presidencyFor,
                         serverActivityPercent, emojiTotals, electionsIn
-    titles.ts           titleAwards, titlesFor, MIN_MESSAGES, MIN_VOICE_HOURS
-    server.ts           buildServerWrapped, serverWrappedDeps, getOrCreateServerToken,
+    titles.ts           titleAwards, titlesFor, yearScan, milestonePositions, ordinal and the
+                        thresholds (MIN_MESSAGES, MIN_VOICE_HOURS, MIN_COMEBACK_DAYS, ...)
+    server.ts           buildServerWrapped, buildServerSnapshot (adds the most reacted message),
+                        dayRecords, serverWrappedDeps, getOrCreateServerToken,
                         storeServerWrapped, getServerWrappedByToken, serverWrappedUrl
+    message-of-the-year.ts  fetchMostReactedMessage (see wrapped-message.md)
     links.ts            newToken, linkUrl, getLinkByToken, peekLinkByToken, upsertWrappedLink,
                         ensureWrappedLink, getWrappedLink, listFailedDms
     run.ts              startWrappedRun, startWrappedSend, postAnnouncement, resumeWrappedRun,
@@ -67,6 +78,12 @@ src/plugins/activity/
     commands.ts         /wrapped
     listeners.ts        the wrapped:optin and wrapped:optout buttons
     testing.ts          test helpers (fake client, table reset)
+  queries/wrapped/
+    year-scan.ts        yearMessageScan (the one pass over the year's messages), messagesAtPositions,
+                        repliesReceived, mentionsReceived, reactionsGiven, soleCustomEmoji
+    reacted.ts          rankReactedMessages (the most reacted messages; also used by the message of the year)
+    server.ts           totalEmojiUses, emojiGrowth, risingChannel
+    voice.ts            memberVoiceDays, firstVoiceJoin, longestVoiceCall
   api/wrapped.ts        wrappedRoutes
 src/core/images/components/wrapped-card.tsx          the member card (renderWrappedCardPng)
 src/core/images/components/wrapped-server-card.tsx   the server card (renderWrappedServerCardPng)
@@ -92,8 +109,10 @@ While voice is **not** ready:
   cards drop their voice row and the story pages skip the voice slide.
 - The soulmate is chosen from replies and mentions only; the best pair from replies only, with
   `bestPair.voiceHours` null.
-- The voice titles (`longest-voice`, `most-voice-hours`, `club-most-voice`) are not awarded, a
-  club's `voiceRank` is null and the club voice figures are not computed.
+- The voice titles (`longest-voice`, `most-voice-hours`, `club-most-voice`, `first-voice-call`,
+  `most-voice-partners`, `voice-connoisseur`, `only-in-voice`) are not awarded, a club's
+  `voiceRank` is null and the club voice figures are not computed; the server story has no
+  `longestCall`.
 - Voice time alone does not make a member active, so a member with only voice gets no snapshot.
 - Presidency numbers do not use voice and are unchanged.
 
@@ -111,6 +130,7 @@ message, live reaction or voice time that year. A run computes the year aggregat
 | `voiceHours` | their voice segments, clipped to the year, one decimal; null while voice is not ready |
 | `topEmoji` | up to 3: emoji in their message text plus reactions they added and did not remove, merged by emoji key |
 | `busiestHour` | UTC hour (0-23) with most messages |
+| `hourlyMessages` | their messages in each of the 24 UTC hours (index 0 = 00:00), for the busiest-hour chart; absent on snapshots built before December 2026 |
 | `busiestDay` | UTC weekday with most messages, lowercase (`tuesday`) |
 | `topChannelId` | channel with most messages; a thread counts as a channel of its own (the public response adds its parent's name) |
 | `mostRepliedToId` | who they replied to most (never themselves) |
@@ -151,44 +171,119 @@ clips the member's terms to the year (and to now for the current year):
 ### Titles
 
 `titleAwards(year)` gives every title and its winners; `titlesFor(userId, year)` filters one
-member's. Rank 1 only; a tie shares the title (`joint 1st of N`). A quiet year awards nothing.
+member's, in the order below. Ranked titles go to rank 1 only, and a tie shares the title
+(`joint 1st of N`). A quiet year awards nothing.
+
+**Minimums.** Every title that comes from messages, reactions, mentions or emoji, and every
+one-off honour (first message, milestones, most reacted, the "only you" titles), needs the winner to
+have sent **100 messages** that year (`MIN_MESSAGES`); every voice title needs **10 hours in voice**
+(`MIN_VOICE_HOURS`). A one-off honour whose holder misses the minimum is not handed to anyone else:
+nobody gets it. `N` in `1st of N` is how many members met the minimum (or how many approved clubs
+there are). Voice titles are awarded only while voice is ready. Excluded channels, and threads under
+them, are left out of every title.
+
+**Detail.** Every title has a `detail`: a short lowercase phrase the story prints under its label,
+e.g. `1st of 43, most after midnight` or `1st of 32, 41 days in a row`. Dates use the house format
+(`1 Jan at 00:34 utc`).
+
+**Speed.** The message titles read one per-member table from `yearMessageScan` (one SQL statement:
+the year's messages grouped once per member, day, hour and channel, then streaks, silences, busiest
+hour and channel with window functions). The other titles are one grouped query each over the
+smaller tables (reactions, mentions, emoji, voice). On the production copy (178,000 messages in
+2026) the whole set takes about 1.4 s cold and 1 s warm.
 
 | Key | Label | Winner | Minimum |
 |---|---|---|---|
-| `night-owl` | night owl | most messages 00:00-04:59 UTC | 100 messages that year |
+| `night-owl` | night owl | most messages 00:00-04:59 UTC | 100 messages |
 | `earliest-bird` | earliest bird | most messages 05:00-07:59 UTC | 100 messages |
 | `longest-voice` | longest voice | longest closed voice segment (clipped to the year) | 10 voice hours |
 | `fastest-replier` | fastest replier | lowest median reply time, 10 replies or more | 100 messages |
-| `most-replied-to` | most replied to | most replies received | 100 messages |
+| `most-replied-to` | most replied to | most replies received (not their own) | 100 messages |
 | `most-messages` | most messages | most messages | 100 messages |
 | `most-voice-hours` | most voice hours | most voice time | 10 voice hours |
 | `emoji-lord` | emoji lord | most emoji uses (text and reactions) | 100 messages |
+| **Habits** | | | |
+| `longest-streak` | longest streak | longest run of consecutive UTC days with a message | 100 messages |
+| `comeback` | comeback | longest silence between two active days, at least 14 quiet days (`MIN_COMEBACK_DAYS`) | 100 messages |
+| `loyalist` | one-channel loyalist | highest share of messages in one channel, at least 90% (`LOYALIST_SHARE`); a thread is a channel of its own | 100 messages |
+| `channel-hopper` | channel hopper | most distinct channels written in | 100 messages |
+| **Social** | | | |
+| `most-reactions-given` | most reactions given | most reactions added and not removed | 100 messages |
+| `most-voice-partners` | most voice partners | most distinct members shared a voice channel with (the shared overlap sweep) | 10 voice hours |
+| `most-mentioned` | most mentioned | most mentions received (not their own) | 100 messages |
+| `always-replies` | always replies | highest share of messages that are replies | 100 messages |
+| `never-replies` | never replies | lowest share of messages that are replies (0 is allowed: `never replied once`) | 100 messages |
+| **More** | | | |
+| `weekend-warrior` | weekend warrior | highest share of messages on Saturday and Sunday (UTC) | 100 messages |
+| `clockwork` | clockwork | highest share of messages in their own busiest UTC hour | 100 messages |
+| `link-sharer` | link sharer | most messages with a link | 100 messages |
+| `picture-poster` | picture poster | most files attached (all kinds) | 100 messages |
+| `sticker-lord` | sticker lord | most stickers sent | 100 messages |
+| `voice-connoisseur` | voice chat connoisseur | most distinct UTC days in voice | 10 voice hours |
+| `the-regular` | the regular | most distinct UTC days with a message | 100 messages |
+| `day-one` | day one | longest run of consecutive active days that started in the year's first 7 days | 100 messages |
+| `magnet` | magnet | most distinct members who replied to them | 100 messages |
+| `only-in-voice` | alone in voice | most UTC days on which they were the only member in voice | 10 voice hours |
+| **Firsts** | | | |
+| `first-message` | first message of the year | wrote the year's first message (by time, then row id) | 100 messages |
+| `first-voice-call` | first voice call of the year | the earliest voice segment that starts in the year (ties share) | 10 voice hours |
+| **Milestones** | | | |
+| `milestone-<n>` | the 1,000th message (and so on) | wrote the server's n-th message of the year, for n = 1,000, 5,000, 10,000, 25,000, 50,000, 100,000, 250,000, 500,000, 1,000,000 ... up to the year's total (`milestonePositions`); one title per milestone | 100 messages |
+| **Most reacted** | | | |
+| `most-reacted-1` ... `most-reacted-5` | most reacted message, 2nd most reacted message, ... | the author of the year's 1st to 5th most reacted message (`rankReactedMessages`: distinct members with a live reaction, the author not counted, ties to the older message); no message text is read or shown | 100 messages; the message needs 3 reactors (`MIN_REACTORS`) |
+| **Only you** | | | |
+| `only-quietest-day` | alone on the quietest day | the only member who wrote on the server's quietest day with a message (ties: the earliest) | 100 messages |
+| `never-emoji` | no emoji | the only member with 100+ messages who never used an emoji, in text or as a reaction | 100 messages |
+| `only-hour` | the 5 am person (the hour varies) | the only member whose busiest UTC hour is that hour; when several hours have a single such member, the hour the server is quietest in (ties: the earliest), so one a year | 100 messages |
+| `only-emoji-<id>` | only one using :name: | the only member who used that custom emoji (text or reactions), at least 25 uses (`MIN_SOLE_EMOJI_USES`); at most one per member (their most used) | 100 messages |
+| **Clubs and chair** | | | |
 | `club-most-members` | biggest club | the owner of the club with most members | the club wrote 100 messages |
 | `club-most-messages` | loudest club | the owner of the club with most messages | the club wrote 100 messages |
 | `club-most-voice` | club in voice | the owner of the club with most voice time | the club has 10 voice hours |
 | `president` | president | everyone who held the chair that year | |
 
-`N` in `1st of N` is how many members met the minimum (or how many approved clubs there are).
-`detail` is a short lowercase phrase, e.g. `1st of 43, most after midnight`.
+Day-based titles count UTC days. "Replies" are messages that reply to another message;
+`most-replied-to` and `magnet` count replies to the member from someone else.
 
 ## The server snapshot
 
 `buildServerWrapped(year, deps)` returns a `ServerWrapped`, or null when nobody wrote or spoke
 that year. `deps` carries the guild's custom emoji ids and a name lookup; the run builds them from
 the guild cache with `serverWrappedDeps(ctx)` (fetching members once when the cache is short), so
-names are stored in the snapshot and the public story never calls Discord. Tests pass fakes.
+names are stored in the snapshot and the public story never calls Discord. Tests pass fakes. A run
+also passes its year aggregates (clubs and the message scan, `WrappedShared`), so the year's
+messages are read once for the titles and the server story together.
+
+Runs and previews call `buildServerSnapshot(year, deps)`, which is `buildServerWrapped` plus the
+most reacted message: it awaits `fetchMostReactedMessage(year)` (`message-of-the-year.ts`, see
+[wrapped-message.md](wrapped-message.md)), which fetches the message from Discord and caches its
+media. A failure there is logged and leaves `mostReactedMessage` null; it never stops the run. The
+admin `server-link` route builds without it.
 
 | Field | From |
 |---|---|
 | `messages`, `speakers` | all messages, distinct authors |
 | `voiceHours` | all voice segments, clipped; null while voice is not ready |
 | `voiceReady` | whether voice figures were shown when the snapshot was taken |
-| `topEmoji` (3), `unusedCustomEmoji` | text and reactions merged; the guild's custom emoji with no use that year |
+| `topEmoji` (5), `unusedCustomEmoji` | text and reactions merged; the guild's custom emoji with no use that year |
+| `totalEmojiUses` | every emoji use: each occurrence in message text plus every live reaction |
+| `emojiOfTheYear` | the custom emoji whose use grew most (`secondHalf - firstHalf`) between the halves of the elapsed year, with at least 20 uses in all; ties: more uses, then the key; null when none grew |
 | `topChannels` (5) | by the message's own channel; a thread carries its parent's name |
-| `busiestHour`, `busiestWeekday` | UTC, by messages |
+| `risingChannel` | the channel whose share of the server's messages rose most from the first half of the elapsed year to the second (split at a UTC day), with at least 500 messages; a thread uses its own name with `parentName`; `fromShare`/`toShare` are fractions 0-1; null when no share rose |
+| `busiestHour`, `quietestHour`, `hourlyMessages` | the 24 UTC hours by messages; the quietest may be an hour with none; ties: the earliest hour |
+| `busiestWeekday` | UTC weekday by messages; ties: Monday first |
+| `busiestDay`, `quietestDay` | the UTC day with most and with fewest messages (among days with at least one), `{ date: "YYYY-MM-DD", messages }`; ties: the earliest |
+| `mostTalkersDay` | the UTC day with the most distinct writers, `{ date, talkers }` |
+| `longestRun` | the longest run of consecutive UTC days with a message, `{ days, from, to }` (both inclusive) |
+| `firstMessage` | who wrote the year's first message and when (`{ name, at }`), never what it said |
+| `longestCall` | the longest stretch in which one voice channel held two or more members without a break (a segment still open counts to its last heartbeat), `{ minutes, names }` with everyone in the channel during it; null while voice is not ready or when two members never overlapped |
 | `bestPair` | the pair with the highest weight of replies between them (1 each, either way) and voice time together (1 per 10 minutes). The top pair only; null when there is no pair (no runner-up is named instead). Opt-in plays no part: the snapshot is served as stored, so opting in or out later changes nothing (`getServerWrappedByToken`, used by both public routes) |
 | `bestClub` | the approved club with most messages, with its founder's name |
-| `president` | whoever held the chair longest that year: name, terms, days, `serverActivityPercent`, and the elections that started that year with the distinct members who stood |
+| `mostReactedMessage` | the year's most reacted message in full, added by `buildServerSnapshot` (see above) |
+| `president` | no longer built; snapshots stored before December 2026 still carry it (whoever held the chair longest), and it stays readable |
+
+Every field added in December 2026 is optional in the type, so stored snapshots without them still
+load and render; the story pages skip a slide whose field is absent.
 
 The year's server row holds a reusable token (`getOrCreateServerToken`, 32 random bytes) that is
 kept when a later run refreshes the snapshot, and `announcedAt`.
@@ -337,7 +432,7 @@ The admin check is `isAdmin` (Administrator or Manage Server). The slow admin su
 
 `me` for a member without a link counts their own messages and reactions first (indexed, no year
 aggregate) and answers `me-empty` at once when there are none. Otherwise it defers, then builds
-the snapshot. The year aggregates (`WrappedShared`: clubs, terms, titles) come from a memo,
+the snapshot. The year aggregates (`WrappedShared`: clubs, terms, the message scan, titles) come from a memo,
 `sharedFor(year, voiceReady)` in `data.ts`: a run stores the ones it built, the memo is dropped
 when a run starts or resumes, and an entry lives at most 10 minutes. So building a member on demand
 costs their own queries, not the five seconds of the aggregates.
@@ -444,10 +539,14 @@ nix develop -c bun test src/plugins/activity/wrapped
 `data.test.ts` (snapshot numbers, UTC bounds, soulmate weights, emoji, threads, exclusions),
 `extras.test.ts` (club and ranks, presidency over a fixed term), `voice.test.ts` (voice readiness: null voice figures, soulmate and titles without voice, one readiness check per run, cards without voice), `titles.test.ts` (sole winner,
 ties, thresholds, club and president titles), `server.test.ts` (server totals, threads, best pair
-naming, best club, president, server token, announcement, public routes), `links.test.ts` (tokens,
+naming, best club, no president, server token, announcement, public routes), `links.test.ts` (tokens,
 reuse, isolation, the public member routes), `run.test.ts` (the three steps, the starter's DM and
 its fallback, progress, DMs, opt-in, interruption and resume, mod-log, nothing automatic) and
-`optin.test.ts` (opt-in, buttons, sign-up control, `/wrapped`, the message catalog) and
+`optin.test.ts` (opt-in, buttons, sign-up control, `/wrapped`, the message catalog),
+`titles-groups.test.ts` (every title added in December 2026: winner, tie, below the minimum, excluded
+channels, voice not ready, the most reacted ranking including a bot's message), `server-stats.test.ts`
+(the server records, the most reacted message hook, and snapshots stored before the new fields still
+loading through the public routes) and
 `preview.test.ts` (private previews: isolation from the real run both ways, admin-only DMs and no
 channel post, the sample, opt-ins ignored, the voice rule, `all`, discard, expiry, resume, closed
 DMs, the routes and the command). DMs, channel
