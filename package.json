@@ -28,6 +28,7 @@
     "@codemirror/language": "^6.13.1",
     "@lezer/highlight": "^1.2.5",
     "@resvg/resvg-js": "^2.6.2",
+    "@twemoji/svg": "^15.0.0",
     "codemirror": "^6.0.2",
     "croner": "^10.0.1",
     "discord.js": "^14.26.4",

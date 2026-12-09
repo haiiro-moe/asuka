@@ -108,7 +108,11 @@ function dayText(day: { date: string; messages: number }): string {
   return `${when}, ${num(day.messages)} message${day.messages === 1 ? "" : "s"}`;
 }
 
-/** One list row of the emoji panel: rank, small image slot, label and uses. */
+/**
+ * One list row of the emoji panel: rank, small image slot, label and uses. A custom emoji
+ * keeps its `:name:` label; a unicode emoji with an image shows the image alone, and the
+ * `u+1f602` codepoint text appears only when there is no image.
+ */
 function EmojiRow(props: { rank: number; emoji: PanelEmoji; image: string | undefined }) {
   const { emoji, image } = props;
   return (
@@ -118,7 +122,7 @@ function EmojiRow(props: { rank: number; emoji: PanelEmoji; image: string | unde
         {image ? <img src={image} width={EMOJI_ROW_IMAGE} height={EMOJI_ROW_IMAGE} style={{ width: EMOJI_ROW_IMAGE, height: EMOJI_ROW_IMAGE }} /> : null}
       </div>
       <div style={{ display: "flex", flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-        <Text truncate>{short(emojiLabel(emoji), 24)}</Text>
+        {image && !emoji.emoji.startsWith("custom:") ? null : <Text truncate>{short(emojiLabel(emoji), 24)}</Text>}
       </div>
       <Text tone="foam">{`${num(emoji.count)} use${emoji.count === 1 ? "" : "s"}`}</Text>
     </div>

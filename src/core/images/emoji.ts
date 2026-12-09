@@ -3,12 +3,14 @@
  * image or, when there is none, as text.
  *
  * Custom emoji (`custom:<id>`) have an image through {@link emojiPngDataUri}. A unicode
- * emoji has none: no emoji image set (Twemoji, Noto, ...) is bundled with the repo, and
- * the cards never fetch one at render time. {@link unicodeEmojiDataUri} is the one seam
- * to fill in when an owner picks and licenses a set.
+ * emoji uses its Twemoji graphic through {@link unicodeEmojiDataUri} (CC BY 4.0, see
+ * `THIRD_PARTY.md`); the cards never fetch an image at render time.
  *
  * @packageDocumentation
  */
+import { readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { emojiPngDataUri } from "../emoji-assets.ts";
 import { cleanText } from "./components/haiiro/index.ts";
 
@@ -20,18 +22,91 @@ export interface CardEmoji {
   name: string | null;
 }
 
+/** U+FE0F and U+FE0E, the emoji and text presentation selectors, which Twemoji's file names mostly omit. */
+const SELECTORS = new Set([0xfe0f, 0xfe0e]);
+
 /**
- * The image of a unicode emoji from a local image set.
+ * The Twemoji files by their name with every `fe0f` removed, `null` until first used.
+ * Twemoji keeps `fe0f` in a few names (`1f3f3-fe0f-200d-1f308`, `2764-fe0f-200d-1f525`) and the
+ * stored emoji key never has it, so the lookup compares both sides without it.
+ */
+let fileIndex: { dir: string; files: Map<string, string> } | null | undefined;
+
+/**
+ * Find the installed `@twemoji/svg` directory and index its files.
  *
- * No set is bundled yet (see `docs/cards.md`), so this always returns null and a unicode
- * emoji falls back to its text label. Fill this in when a licensed set is added.
+ * @returns The directory and a map from the name without `fe0f` to the real file stem, or
+ *   null when the package is not installed.
+ */
+function loadFileIndex(): { dir: string; files: Map<string, string> } | null {
+  if (fileIndex !== undefined) return fileIndex;
+  try {
+    const dir = dirname(fileURLToPath(import.meta.resolve("@twemoji/svg/package.json")));
+    const files = new Map<string, string>();
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".svg")) continue;
+      const stem = name.slice(0, -4);
+      const plain = stem.replace(/-fe0f(?=-|$)/g, "");
+      // Two names that collapse to one: keep the shorter, the one without a selector.
+      const had = files.get(plain);
+      if (had === undefined || stem.length < had.length) files.set(plain, stem);
+    }
+    fileIndex = { dir, files };
+  } catch {
+    fileIndex = null;
+  }
+  return fileIndex;
+}
+
+/**
+ * Twemoji's file name (without `.svg`) for an emoji key: its codepoints in lowercase hex
+ * joined by `-`, as the installed `@twemoji/svg` package spells it.
  *
- * @param key - The unicode emoji.
- * @returns A PNG data URI, or null.
+ * The key is the unicode emoji with U+FE0F removed (`src/plugins/activity/emoji.ts`), but
+ * a key with it works too. Names that Twemoji spells with `fe0f` (a rainbow flag, a heart on
+ * fire, a transgender flag) are found without the caller knowing: `🏳‍🌈` gives
+ * `1f3f3-fe0f-200d-1f308`. A skin tone, a flag (two regional indicators), a ZWJ family and a
+ * keycap (`#⃣` gives `23-20e3`) are plain codepoint lists.
+ *
+ * @param key - The unicode emoji (not `custom:<id>`).
+ * @returns The file stem, or null when Twemoji has no such emoji or the package is missing.
+ */
+export function twemojiFileName(key: string): string | null {
+  const points = [...key].map((ch) => ch.codePointAt(0)!).filter((cp) => !SELECTORS.has(cp));
+  if (points.length === 0) return null;
+  const plain = points.map((cp) => cp.toString(16)).join("-");
+  return loadFileIndex()?.files.get(plain) ?? null;
+}
+
+/** The data URIs by unicode emoji key, filled on first use; null remembers a miss. */
+const twemojiCache = new Map<string, string | null>();
+
+/**
+ * The image of a unicode emoji: its Twemoji SVG as a `data:image/svg+xml;base64,...` URI.
+ *
+ * The SVG is read from the installed `@twemoji/svg` package (a normal dependency, nothing is
+ * vendored and nothing is fetched at render time) and cached in memory, misses included.
+ * The graphics are CC BY 4.0, see `THIRD_PARTY.md`.
+ *
+ * @param key - The unicode emoji, as stored (U+FE0F removed).
+ * @returns The data URI, or null when Twemoji has no file for it (the text label is used).
  */
 export async function unicodeEmojiDataUri(key: string): Promise<string | null> {
-  void key;
-  return null;
+  const cached = twemojiCache.get(key);
+  if (cached !== undefined) return cached;
+  let uri: string | null = null;
+  const stem = twemojiFileName(key);
+  const index = loadFileIndex();
+  if (stem && index) {
+    try {
+      const file = Bun.file(join(index.dir, `${stem}.svg`));
+      if (await file.exists()) uri = `data:image/svg+xml;base64,${Buffer.from(await file.arrayBuffer()).toString("base64")}`;
+    } catch {
+      uri = null;
+    }
+  }
+  twemojiCache.set(key, uri);
+  return uri;
 }
 
 /**
