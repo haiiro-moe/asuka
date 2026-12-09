@@ -6,3 +6,6 @@
 .sw-in { visibility: hidden; background-color: var(--color-surface); image-rendering: pixelated; transition: none; }
 .sw-in > * { image-rendering: auto; }
 .sw-edge { background-color: var(--color-base); }
+
+/* While a story is open the page behind it does not scroll or bounce (StoryShell adds the class). */
+html.story-lock, html.story-lock body { height: 100%; overflow: hidden; overscroll-behavior: none; }

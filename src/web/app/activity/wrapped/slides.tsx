@@ -107,6 +107,13 @@ export interface StoryShellProps {
  * and one tall, phone-shaped Window, sized by {@link STORY_WINDOW_SIZE}.
  */
 export function StoryShell({ label, ariaLabel, contentClassName, children }: StoryShellProps) {
+  // The story is one screen: lock the page behind it so a drag that slips past the slide cannot scroll or
+  // rubber-band the page (swipe.css `story-lock`).
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("story-lock");
+    return () => root.classList.remove("story-lock");
+  }, []);
   return (
     <div className="fx min-h-screen">
       <Blobs />
@@ -141,9 +148,9 @@ export interface StoryFrameProps<T extends string> {
   cardFile: string;
 }
 
-/** The classes both slide layers share: the scroll box of a slide, filling the slide area. */
+/** The classes both slide layers share: the scroll box of a slide, filling the slide area. `touch-none` is needed here and not only on the area: the touch behaviour is decided by `touch-action` from the touched element up to its nearest scrolling ancestor, which is this box, so the area around it does not count (iOS Safari follows that rule); the slide is scrolled by hand in StoryFrame instead. */
 const LAYER =
-  "absolute inset-0 overflow-y-auto overscroll-contain [scrollbar-color:var(--color-foam)_var(--color-muted)] [scrollbar-width:thin] -outline-offset-2";
+  "absolute inset-0 touch-none overflow-y-auto overscroll-contain [scrollbar-color:var(--color-foam)_var(--color-muted)] [scrollbar-width:thin] -outline-offset-2";
 
 /** How a slide change is drawn: the dither reveal, the quick veil (no CSS masks or canvas), or a cut (reduced motion). */
 type ChangeFx = "mask" | "veil" | "cut";
@@ -213,6 +220,21 @@ export function StoryFrame<T extends string>({ label, who, slides, render, cardU
   const [moved, setMoved] = useState(false);
   const [veil, setVeil] = useState<0 | 1 | 2 | 3>(0);
   const areaRef = useRef<HTMLDivElement>(null);
+
+  // iOS Safari can start a page scroll with the first touchmove even where `touch-action` should stop it, and
+  // React's touch handlers are passive, so cancel it natively (non-passive) for touches on the slide. Marked
+  // overlays (`data-no-tap`, the whole-message window) keep their own scrolling.
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const cancel = (e: TouchEvent) => {
+      const t = e.target instanceof Element ? e.target : null;
+      if (t?.closest("[data-no-tap]")) return;
+      if (e.cancelable) e.preventDefault();
+    };
+    el.addEventListener("touchmove", cancel, { passive: false });
+    return () => el.removeEventListener("touchmove", cancel);
+  }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inRef = useRef<HTMLDivElement>(null);
   const edgeRef = useRef<HTMLDivElement>(null);
