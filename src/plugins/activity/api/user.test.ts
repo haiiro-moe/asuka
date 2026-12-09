@@ -3,7 +3,7 @@ import type { ApiContext } from "../../../core/plugin.ts";
 import { db, initDb, schema } from "../../../db/index.ts";
 import { recordMessage, recordReactionAdd } from "../record.ts";
 import * as queries from "../queries/user.ts";
-import { msg } from "../wrapped/testing.ts";
+import { at, msg } from "../wrapped/testing.ts";
 import { USER_MEMO_MAX_ENTRIES, clearUserMemo, userMemo, userMemoSize } from "./memo.ts";
 import { userRoutes } from "./user.ts";
 
@@ -82,19 +82,37 @@ test("a second call in the same ten minutes does not run the query again, for ev
   }
 });
 
-test("a call after the ten-minute window runs the query again; another period is its own entry", async () => {
+test("after ten minutes the older result is served once more while it is refreshed; another period is its own entry", async () => {
   setSystemTime(new Date("2026-06-01T12:00:00Z"));
-  const spy = spyOn(queries, "awards");
+  const spy = spyOn(queries, "channelFavourites");
   try {
-    await call("awards", "all");
-    await call("awards", "7d");
+    recordMessage(msg("u1", at("2026-06-01T11:00:00Z"), { channelId: "c1" }));
+    const first = await call("channels", "all");
+    await call("channels", "7d");
     expect(spy).toHaveBeenCalledTimes(2);
+    recordMessage(msg("u1", at("2026-06-01T11:30:00Z"), { channelId: "t1", parentChannelId: "c1" }));
     setSystemTime(new Date("2026-06-01T12:10:00Z"));
-    await call("awards", "all");
+    // Stale: the older answer comes back at once, and a refresh runs.
+    expect(await call("channels", "all")).toEqual(first);
+    expect(spy).toHaveBeenCalledTimes(3);
+    await Bun.sleep(0);
+    // The refreshed answer from then on, without another query.
+    const fresh = await call("channels", "all");
+    expect(fresh).not.toEqual(first);
+    expect(JSON.stringify(fresh)).toContain("side-quest");
     expect(spy).toHaveBeenCalledTimes(3);
   } finally {
     spy.mockRestore();
   }
+});
+
+test("a result older than an hour is not served: the caller gets a new one", async () => {
+  setSystemTime(new Date("2026-06-01T12:00:00Z"));
+  recordMessage(msg("u1", at("2026-06-01T11:00:00Z"), { channelId: "c1" }));
+  const first = await call("channels", "all");
+  recordMessage(msg("u1", at("2026-06-01T11:30:00Z"), { channelId: "t1", parentChannelId: "c1" }));
+  setSystemTime(new Date("2026-06-01T13:00:00Z"));
+  expect(await call("channels", "all")).not.toEqual(first);
 });
 
 test("a user-keyed result never crosses users", () => {
