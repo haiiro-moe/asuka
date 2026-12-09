@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test";
-import { columnsAriaLabel, formatUtcDate, heatmapAriaLabel, hourName, voiceLockedLine, weekName } from "./format.ts";
+import {
+  columnsAriaLabel,
+  formatIsoDate,
+  formatIsoRange,
+  formatUtcDate,
+  formatUtcTime,
+  heatmapAriaLabel,
+  hourName,
+  voiceLockedLine,
+  weekName,
+} from "./format.ts";
 
 test("formatUtcDate writes the house style in UTC with fixed abbreviations", () => {
   expect(formatUtcDate(Date.UTC(2027, 1, 1) / 1000)).toBe("1 Feb 2027");
@@ -51,4 +61,32 @@ test("columnsAriaLabel names the highest column and, for a series, the latest", 
 test("weekName says the latest week or its place", () => {
   expect(weekName(11, 12)).toBe("the latest week");
   expect(weekName(2, 12)).toBe("week 3 of 12");
+});
+
+test("formatIsoDate writes a stored day in the house style", () => {
+  expect(formatIsoDate("2026-03-07")).toBe("7 Mar 2026");
+  expect(formatIsoDate("2026-09-30")).toBe("30 Sep 2026");
+  expect(formatIsoDate("2026-11-04", false)).toBe("4 Nov");
+});
+
+test("formatIsoDate gives an empty string for a missing or impossible day", () => {
+  expect(formatIsoDate(null)).toBe("");
+  expect(formatIsoDate(undefined)).toBe("");
+  expect(formatIsoDate("2026-02-30")).toBe("");
+  expect(formatIsoDate("2026-13-01")).toBe("");
+  expect(formatIsoDate("7 Mar 2026")).toBe("");
+});
+
+test("formatIsoRange keeps one year, spans two, and folds a single day", () => {
+  expect(formatIsoRange("2026-03-07", "2026-04-02")).toBe("7 Mar to 2 Apr 2026");
+  expect(formatIsoRange("2025-12-30", "2026-01-02")).toBe("30 Dec 2025 to 2 Jan 2026");
+  expect(formatIsoRange("2026-03-07", "2026-03-07")).toBe("7 Mar 2026");
+  expect(formatIsoRange("2026-03-07", null)).toBe("");
+});
+
+test("formatUtcTime writes the UTC clock time", () => {
+  expect(formatUtcTime(Date.UTC(2026, 0, 1, 0, 3) / 1000)).toBe("00:03");
+  expect(formatUtcTime(Date.UTC(2026, 0, 1, 21, 45, 59) / 1000)).toBe("21:45");
+  expect(formatUtcTime(null)).toBe("");
+  expect(formatUtcTime(Number.NaN)).toBe("");
 });

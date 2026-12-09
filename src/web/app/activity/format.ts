@@ -24,6 +24,59 @@ export function formatUtcDate(seconds: number | null | undefined, withYear = tru
   return withYear ? `${day} ${d.getUTCFullYear()}` : day;
 }
 
+/** A `YYYY-MM-DD` day read into its parts; null when it is not a real calendar date. */
+function parseIsoDay(iso: string | null | undefined): { y: number; m: number; d: number } | null {
+  const hit = typeof iso === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) : null;
+  if (!hit) return null;
+  const y = Number(hit[1]);
+  const m = Number(hit[2]);
+  const d = Number(hit[3]);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
+  return { y, m, d };
+}
+
+/**
+ * Formats a UTC calendar day stored as `YYYY-MM-DD` in the house style, `7 Mar 2026`.
+ *
+ * @param iso - The day, as the snapshots store it.
+ * @param withYear - Leave the year out with `false` (`7 Mar`).
+ * @returns The date, or `""` when `iso` is missing or not a real date.
+ */
+export function formatIsoDate(iso: string | null | undefined, withYear = true): string {
+  const p = parseIsoDay(iso);
+  if (!p) return "";
+  const day = `${p.d} ${MONTHS[p.m - 1]}`;
+  return withYear ? `${day} ${p.y}` : day;
+}
+
+/**
+ * Formats a span of two `YYYY-MM-DD` days: `7 Mar to 2 Apr 2026` within one year,
+ * `30 Dec 2025 to 2 Jan 2026` across years, and one date when both are the same day.
+ *
+ * @param from - The first day.
+ * @param to - The last day.
+ * @returns The span, or `""` when either day is missing or not a real date.
+ */
+export function formatIsoRange(from: string | null | undefined, to: string | null | undefined): string {
+  const a = parseIsoDay(from);
+  const b = parseIsoDay(to);
+  if (!a || !b) return "";
+  if (from === to) return formatIsoDate(from);
+  return `${formatIsoDate(from, a.y !== b.y)} to ${formatIsoDate(to)}`;
+}
+
+/**
+ * Formats unix seconds as a UTC clock time, `00:03`.
+ *
+ * @param seconds - Unix seconds; `null`, `undefined` and non-finite values give an empty string.
+ */
+export function formatUtcTime(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds)) return "";
+  const d = new Date(seconds * 1000);
+  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+}
+
 /**
  * The narrator line shown in place of the voice parts while voice is withheld, on the user and
  * president pages.

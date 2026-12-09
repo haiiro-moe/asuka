@@ -6,7 +6,6 @@
  */
 import type {
   Award,
-  GraveyardEmoji,
   NamedChannelRow,
   NamedReactedRow,
   SharingRow,
@@ -65,8 +64,9 @@ export function toHours(seconds: number): number {
 }
 
 /**
- * A readable label for an emoji key. A unicode emoji shows as itself; a custom one as `:name:` when the
- * name is known, otherwise as its id.
+ * A text label for an emoji key, for accessible names such as a chart's `aria-label` (the page itself
+ * draws emoji with `<Emoji/>`). A unicode emoji shows as itself; a custom one as `:name:` when the name
+ * is known, otherwise as its id.
  *
  * @param key - The stored key: a unicode character or `custom:<id>`.
  * @param name - The custom emoji's name, when known.
@@ -191,16 +191,6 @@ export function awardText(award: Award): AwardText {
     case "most-replied-to":
       return { title: "most replied to", tail: `drew ${n} replies from other members.` };
   }
-}
-
-/**
- * The label of a graveyard row: the custom emoji's `:name:`, or `a custom emoji` when the guild cache
- * does not know it. Never its id.
- *
- * @param row - An item of `/emoji-graveyard`.
- */
-export function graveyardLabel(row: GraveyardEmoji): string {
-  return row.name ? `:${row.name}:` : "a custom emoji";
 }
 
 /**

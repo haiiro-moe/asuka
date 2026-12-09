@@ -5,7 +5,7 @@
  *
  * @module
  */
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cx } from "../ui/index.ts";
 import { heatLevel, scaleToPercent } from "./scale.ts";
 
@@ -154,7 +154,8 @@ export function ActivityTiles({ tiles }: { tiles: ActivityTile[] }) {
 
 /** One row of {@link ActivityRank}. */
 export interface ActivityRankRow {
-  label: string;
+  /** What the row ranks: text, or markup such as an `<Emoji/>`. */
+  label: ReactNode;
   value: number;
   /** A second line under the label. */
   sub?: string;

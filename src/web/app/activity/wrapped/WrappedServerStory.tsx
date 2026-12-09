@@ -25,8 +25,9 @@ function isServerResponse(v: unknown): v is ServerWrappedResponse {
 }
 
 /**
- * The server story page: intro, totals, emoji, channels, rhythm, the best pair, the best club, the
- * president and the outro (pair, club and president only when present). An unknown or truncated token
+ * The server story page: intro, totals, emoji, channels, rhythm, days, the best pair, the best club,
+ * records, the most reacted message and the outro (days, pair, club, records and the message only when
+ * the snapshot has them; see `serverSlides`). An unknown or truncated token
  * shows one narrator error line.
  *
  * @param props.token - The server token from the path.

@@ -5,12 +5,12 @@
  * @module
  */
 import type { EmojiRow, EmojiSeries, GraveyardEmoji } from "../../../../plugins/activity/types/user.ts";
-import { Empty, Heading, Window } from "../../ui/index.ts";
+import { Emoji, Empty, Heading, Window } from "../../ui/index.ts";
 import { ActivityColumns, ActivityRank } from "../charts.tsx";
 import { columnsAriaLabel, weekName } from "../format.ts";
 import { useActivity } from "../useActivity.ts";
 import { View } from "./parts.tsx";
-import { activityPath, emojiLabel, graveyardLabel } from "./helpers.ts";
+import { activityPath, emojiLabel } from "./helpers.ts";
 import type { PagePeriod } from "./helpers.ts";
 
 /** How many graveyard rows to list before saying how many more there are. */
@@ -37,7 +37,7 @@ function TopEmoji({ period }: { period: PagePeriod }) {
     <Window label="fish: ~/activity/emoji" foot={<span>uses in text plus reactions still standing</span>}>
       <Heading first>most used</Heading>
       <View state={state} isEmpty={(d) => d.length === 0} empty="No emoji in this period yet. The shelf is bare.">
-        {(rows) => <ActivityRank rows={rows.map((r) => ({ label: emojiLabel(r.emoji, r.name), value: r.count }))} />}
+        {(rows) => <ActivityRank rows={rows.map((r) => ({ label: <Emoji emoji={r.emoji} name={r.name} />, value: r.count }))} />}
       </View>
     </Window>
   );
@@ -53,7 +53,9 @@ function EmojiTrend({ period }: { period: PagePeriod }) {
           <div className="flex flex-col gap-4 px-2">
             {series.map((s, i) => (
               <div key={s.emoji}>
-                <p className="pb-1">{emojiLabel(s.emoji, s.name)}</p>
+                <p className="pb-1">
+                  <Emoji emoji={s.emoji} name={s.name} size={24} />
+                </p>
                 <ActivityColumns
                   values={s.weekly}
                   tone={i % 2 ? "iris" : "foam"}
@@ -91,7 +93,9 @@ function Graveyard() {
                   <tbody>
                     {rows.slice(0, GRAVE_ROWS).map((r) => (
                       <tr key={r.id}>
-                        <td>{graveyardLabel(r)}</td>
+                        <td>
+                          <Emoji emoji={`custom:${r.id}`} name={r.name} size={24} />
+                        </td>
                         <td className="r text-subtle">never used</td>
                       </tr>
                     ))}

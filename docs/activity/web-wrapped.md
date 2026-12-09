@@ -42,12 +42,18 @@ server's story at `/wrapped/s/<token>`. The data, links, runs and routes are in
   `kbd`, `disp`), Tailwind for layout only. Big readouts are Jacquard 24, sized
   `clamp(28px, 13dvh, 86px)` (`clamp(28px, 10dvh, 64px)` when longer than seven characters): 86px or
   64px on tall screens (64px and up from 641px of viewport height), smaller on short ones, never below
-  28px. Names are IBM at 32px; narrator lines are sentence-case rose. Emoji appear only as data; a
-  custom emoji is written `:name:` and no emoji image is fetched, so the page talks to no other host.
+  28px. Names are IBM at 32px; narrator lines are sentence-case rose. Dates are UTC in the house
+  style (`7 Mar 2026`): unix seconds through `formatUtcDate` / `formatUtcTime`, stored `YYYY-MM-DD`
+  days through `formatIsoDate` / `formatIsoRange` (all in `../format.ts`). No emoji in the copy and
+  no exclamation marks.
+- **Emoji are `<Emoji/>`** (`src/web/app/ui/Emoji.tsx`) everywhere one is shown: rank rows, stat
+  cells, and the emoji slides' big title, which is the top emoji at 86px (`EmojiReadout`; a unicode
+  emoji is text at the readout size). A custom emoji is an image from our own origin
+  (`/api/emoji/<id>.png`, see `docs/emoji-images.md`) and falls back to `:name:`; the page still talks
+  to no other host. `emojiLabel` (text) is kept only for accessible names.
 - **Short screens** (viewport height 640px or less): slide gaps go from 16px to 8px, the hour columns
   to 48px, the mirror bars to 24px a side, stat cells to 8px padding and rank rows to their text
-  height. The titles slide always lists at most four titles (`titlesShown`) and then
-  `and n more`.
+  height.
 
 ## Code
 
@@ -55,14 +61,20 @@ server's story at `/wrapped/s/<token>`. The data, links, runs and routes are in
 src/web/app/activity/wrapped/
   story.ts               pure: StoryState, tick, go, veilFrame, segmentFill, keyAction, classifyTap,
                          storyLabel, previewLine,
-                         personalSlides, serverSlides, titlesShown, label helpers (hourLabel, ordinal,
-                         emojiLabel, emojiKeyLabel, readoutSize, formatNumber, capitalise)
+                         personalSlides, serverSlides, hasDays, hasRecords,
+                         titles paging (titlesPages, titlesShown, titlesSlide, titlesPage),
+                         the hour chart (hourlyOf, hourColumns), label helpers (hourLabel, ordinal,
+                         emojiLabel, emojiName, minutesLabel, sharePercent, namesLine, readoutSize,
+                         formatNumber, capitalise)
   story.test.ts          bun test for all of the above
   slides.tsx             StoryShell, StoryFrame (the player), usePublicJson, StoryNotice,
                          PersonalSlideView, ServerSlideView
   slides.test.ts         server-side render checks: the scroll container, the prev / next buttons,
-                         the preview label and intro line,
-                         the capped titles list
+                         the preview label and intro line, every title explained over the titles
+                         slides, the 24-hour chart (with and without counts), the server emoji top
+                         five, no president slide, the days, records and message slides
+  MessageView.tsx        the read-only Discord message view (owned by the message-of-the-year work,
+                         see wrapped-message.md); the message slide only places it
   WrappedStory.tsx       /wrapped/:token
   WrappedServerStory.tsx /wrapped/s/:token
 ```
@@ -137,30 +149,47 @@ true to show:
 |---|---|---|
 | `intro` | always | the year, the member's name; on a preview, the preview line |
 | `messages` | `messages > 0` | messages; level, busiest day and top channel in a stat panel (a thread as its name with `thread in #parent`) |
-| `hour` | `busiestHour` not null | the UTC hour, 24 `fx-cols` with only that hour drawn, `fx-axis` |
-| `emoji` | a top emoji | the top emoji, the top three as an `fx-rank` list |
+| `hour` | `busiestHour` not null | the UTC hour and the 24-hour chart (below), `fx-axis` |
+| `emoji` | a top emoji | the top emoji's image at 86px, the top three as an `fx-rank` list of `<Emoji/>` |
 | `voice` | `voiceHours` not null | hours in voice (skipped while voice is withheld; never a made-up zero) |
 | `soulmate` | a soulmate or a most-replied-to member | the soulmate's name; without voice the line drops the shared calls |
 | `club` | `data.club` | the club, members, messages and voice ranks |
-| `president` | `data.presidency` | days in office, votes, messages in office, emoji in office, the mirror bars (the server per day over the year against during the terms) |
-| `titles` | `titles.length > 0` | the count, then up to four titles (`★ label` with its detail) and `and n more` |
+| `president` | `data.presidency` | days in office, votes, messages in office, emoji in office (`<Emoji/>`), the mirror bars (the server per day over the year against during the terms) |
+| `titles`, `titles-2`, ... | `titles.length > 0` | every title as `★ label` with its detail line, four to a slide (`titlesPages`, `titlesShown`); the first also has the count and `You took n titles this year.`, and with more than one slide each says which titles it holds (`titles 5 to 8 of 9`); every one is labelled `titles` |
 | `outro` | always | the card image (`t/:token/card.png`), then `save image` and `copy link` |
+
+Every earned title is explained: there is no `and n more`. The slide ids stay unique (`titlesSlide`,
+`titlesPage`), so the progress bar has one segment per titles slide.
+
+### The 24-hour chart
+
+`HourColumns` (personal `hour`, server `rhythm`) always draws 24 columns, 00 to 23 UTC, with the
+busiest hour in gold (`.now`) and an `aria-label` naming it (`messages by hour of the day, utc;
+busiest 21:00`). With the snapshot's 24 hourly counts (`hourlyMessages`, read by `hourlyOf`) every
+column is to scale in foam. A snapshot without them (stored before the field existed) gets short,
+even stand-in columns in the dim `highlight-med` tone and only the busiest at full height
+(`hourColumns`), so the chart never invents the other hours' sizes.
 
 ## The server story
 
-`serverSlides(data)`: the fixed nine, skipping `pair`, `club` or `president` when that part is null.
+`serverSlides(data)` in this order; intro, totals, emoji, channels, rhythm and outro always, the
+rest only when the snapshot has them. Every new field is optional, so a snapshot stored before
+December 2026 still plays, simply without `days`, `records` and `message`. The old `president`
+slide is gone; a stored `president` is ignored.
 
-| Slide | Shows |
-|---|---|
-| `intro` | the year; on a preview, the preview line |
-| `totals` | messages, speakers, voice hours (only when not null) |
-| `emoji` | the top three, and how many custom emoji went unused |
-| `channels` | the top five as rank bars; a thread as its name with `thread in #parent` |
-| `rhythm` | the busiest UTC hour as columns, the busiest weekday |
-| `pair` | the best pair, replies, voice hours when not null |
-| `club` | the best club, its founder, members and messages |
-| `president` | the president, days, terms, elections, candidates, the mirror bars |
-| `outro` | the server card (`s/:token/card.png`), that the member's own envelope is in their DMs if they opted in, and `/wrapped me` |
+| Slide | Shown when | Shows |
+|---|---|---|
+| `intro` | always | the year; on a preview, the preview line |
+| `totals` | always | messages, speakers, voice hours (only when not null) |
+| `emoji` | always | the top emoji's image at 86px as the title (`no emoji` without one), the top five (`SERVER_EMOJI_SHOWN`) as rank bars of `<Emoji/>`, the total emoji uses (`totalEmojiUses`) and how many custom emoji went unused |
+| `channels` | always | the top five as rank bars; a thread as its name with `thread in #parent` |
+| `rhythm` | always | the busiest UTC hour and the 24-hour chart, the busiest weekday, the quietest hour (`quietestHour`) in the line and a stat panel |
+| `days` | `hasDays`: any of `busiestDay`, `quietestDay`, `mostTalkersDay`, `longestRun` | the busiest day as the readout (`7 Mar`) and a line with its count; the quietest day, the day with the most distinct members writing, the longest run of days with a message (`214 days`, `1 Jan to 2 Aug 2026`) |
+| `pair` | `bestPair` | the best pair, replies, voice hours when not null |
+| `club` | `bestClub` | the best club, its founder, members and messages |
+| `records` | `hasRecords`: any of `longestCall` (only while `voiceReady`), `firstMessage`, `emojiOfTheYear`, `risingChannel` | who opened the year and when (`sol opened the year on 1 Jan 2026 at 00:03 UTC.`, never what was said); the longest call (`6h 52m`, with who was in it); the emoji of the year (`<Emoji/>`, its uses in the first half then the second); the channel that grew most (its share of messages, `4% to 11%`, from fractions) |
+| `message` | `mostReactedMessage` | the reaction count as the readout, the message in full through `MessageView`, and `mika wrote it in #general on 2 May 2026, and 31 members reacted.` |
+| `outro` | always | the server card (`s/:token/card.png`), that the member's own envelope is in their DMs if they opted in, and `/wrapped me` |
 
 ## Check (NixOS)
 
