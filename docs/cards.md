@@ -155,3 +155,11 @@ nix develop -c bun scratch/smoke.tsx
 Try awkward input too: a very long name, CJK and accents, no avatar, no clubs, zero rows, 25 rows. View the
 PNG at 100% and look for clipped text, overflow and grey glyph edges. The native `@resvg/resvg-js` module
 loads under the Nix `bun` without extra setup.
+
+## Twemoji on cards
+
+Unicode emoji on the Wrapped cards use the Twemoji graphics from the `@twemoji/svg` package
+(`unicodeEmojiDataUri`, see `docs/emoji-images.md`), so the top emoji of the personal card and the
+server card's panel show an image like a custom emoji does. This replaces the "no image set bundled" note
+under "Emoji on cards": the `u+1f602` text now appears only for an emoji Twemoji does not have. The
+graphics are CC BY 4.0 by Twitter, Inc and other contributors; the notice is in `THIRD_PARTY.md`.

@@ -64,3 +64,22 @@ URL, `CUSTOM_EMOJI_TOKEN` is the token pattern (source) shared with the markdown
 bad ids, size bound, redirect off the CDN), `src/plugins/activity/api/emoji.test.ts` (the route),
 `src/web/app/ui/Emoji.test.ts` and `src/web/app/DiscordMarkdown.test.ts` (rendering). The tests stub
 `fetch`; none reaches the network.
+
+## Unicode emoji on the cards (Twemoji)
+
+The PNG cards cannot draw a unicode emoji from a font, so `unicodeEmojiDataUri(key)` in
+`src/core/images/emoji.ts` returns its Twemoji graphic as a `data:image/svg+xml;base64,...` URI. The page
+does not use it: the web UI shows unicode emoji as native text.
+
+- **Source:** the `@twemoji/svg` npm package (a normal dependency, `bun install` fetches it; nothing is
+  vendored in git and no request is made at render time). The SVGs are read from `node_modules` and the
+  data URIs cached in memory.
+- **File names:** `twemojiFileName(key)` turns the stored key (the emoji with U+FE0F removed) into
+  Twemoji's name, lowercase hex codepoints joined by `-` (`😂` is `1f602`, `👍🏽` is `1f44d-1f3fd`, `🇯🇵` is
+  `1f1ef-1f1f5`, `#⃣` is `23-20e3`). Twemoji keeps `fe0f` in a few names (`1f3f3-fe0f-200d-1f308`), so
+  names are compared with every `fe0f` removed on both sides. A missing emoji, or a missing package, gives
+  null and the card uses its text fallback (`u+1f602`, or the count only on the personal card).
+- SVG is drawn directly by satori and resvg and stays sharp at 18 and 86 px.
+- **Licence:** the graphics are CC BY 4.0, credited in `THIRD_PARTY.md`. The card image itself carries no
+  credit line; the attribution lives in the repository and docs. Whether that is enough is for the
+  owner to confirm.

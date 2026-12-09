@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as emojiAssets from "../emoji-assets.ts";
-import { emojiImages, emojiLabel } from "./emoji.ts";
+import { emojiImages, emojiLabel, twemojiFileName, unicodeEmojiDataUri } from "./emoji.ts";
 import { renderWrappedCardPng, renderWrappedServerCardPng } from "./index.tsx";
 import { wrappedCardHeight } from "./components/wrapped-card.tsx";
 import { wrappedServerCardHeight } from "./components/wrapped-server-card.tsx";
@@ -91,7 +91,44 @@ describe("emoji helpers", () => {
       if (key === "custom:bad") throw new Error("disk");
       return key === "custom:1" ? PNG : null;
     });
-    expect(await emojiImages(["custom:1", "custom:bad", "custom:2", "😂", "custom:1"])).toEqual({ "custom:1": PNG });
+    expect(await emojiImages(["custom:1", "custom:bad", "custom:2", "\u{10FFFF}", "custom:1"])).toEqual({ "custom:1": PNG });
+  });
+});
+
+describe("twemoji images", () => {
+  test("maps a stored key to Twemoji's file name", () => {
+    expect(twemojiFileName("😂")).toBe("1f602");
+    expect(twemojiFileName("👍🏽")).toBe("1f44d-1f3fd"); // skin tone
+    expect(twemojiFileName("🇯🇵")).toBe("1f1ef-1f1f5"); // flag
+    expect(twemojiFileName("👨‍👩‍👧‍👦")).toBe("1f468-200d-1f469-200d-1f467-200d-1f466"); // ZWJ family
+    expect(twemojiFileName("#⃣")).toBe("23-20e3"); // keycap
+    expect(twemojiFileName("7️⃣")).toBe("37-20e3"); // keycap given with its fe0f
+  });
+
+  test("a heart with and without U+FE0F is the same file", () => {
+    expect(twemojiFileName("❤")).toBe("2764");
+    expect(twemojiFileName("❤️")).toBe("2764");
+  });
+
+  test("names that Twemoji spells with fe0f are found from the stored key", () => {
+    expect(twemojiFileName("🏳‍🌈")).toBe("1f3f3-fe0f-200d-1f308");
+    expect(twemojiFileName("❤‍🔥")).toBe("2764-fe0f-200d-1f525");
+  });
+
+  test("an emoji Twemoji does not have is null", async () => {
+    expect(twemojiFileName("\u{10FFFF}")).toBeNull();
+    expect(twemojiFileName("")).toBeNull();
+    expect(await unicodeEmojiDataUri("\u{10FFFF}")).toBeNull();
+    expect(await unicodeEmojiDataUri("custom:1")).toBeNull();
+    expect(await emojiImages(["\u{10FFFF}"])).toEqual({});
+  });
+
+  test("the data URI is a base64 SVG and is cached", async () => {
+    const uri = await unicodeEmojiDataUri("😂");
+    expect(uri).toStartWith("data:image/svg+xml;base64,");
+    expect(Buffer.from(uri!.split(",")[1]!, "base64").toString()).toContain("<svg");
+    expect(await unicodeEmojiDataUri("😂")).toBe(uri);
+    expect(Object.keys(await emojiImages(["😂", "👍", "custom:9"]))).toEqual(["😂", "👍"]);
   });
 });
 
@@ -110,6 +147,13 @@ describe("personal card", () => {
     expect(isPng(await renderWrappedCardPng(personal([{ emoji: "😂", name: null, count: 40 }]), "kex"))).toBe(true);
   });
 
+  test("renders a non-empty PNG with a unicode top emoji image", async () => {
+    const png = await renderWrappedCardPng(personal([{ emoji: "😂", name: null, count: 40 }]), "kex");
+    const plain = await renderWrappedCardPng(personal([]), "kex");
+    expect(isPng(png)).toBe(true);
+    expect(png!.equals(plain!)).toBe(false);
+  });
+
   test("the height does not depend on the emoji", () => {
     expect(wrappedCardHeight(personal([]))).toBe(wrappedCardHeight(personal([{ emoji: "😂", name: null, count: 1 }])));
   });
@@ -119,6 +163,19 @@ describe("server card", () => {
   test("renders a top five with the top emoji's image as the title", async () => {
     withImages();
     expect(isPng(await renderWrappedServerCardPng(server(five)))).toBe(true);
+  });
+
+  test("draws unicode emoji as Twemoji images, taller than with no images", async () => {
+    const unicode = [
+      { emoji: "😂", name: null, count: 9 },
+      { emoji: "🏳‍🌈", name: null, count: 5 },
+    ];
+    const png = await renderWrappedServerCardPng(server(unicode));
+    expect(isPng(png)).toBe(true);
+    const missing = await renderWrappedServerCardPng(server([{ emoji: "\u{10FFFF}", name: null, count: 9 }]));
+    expect(isPng(missing)).toBe(true);
+    // The title image adds height; the missing emoji has no title image.
+    expect(png!.readUInt32BE(20)).toBeGreaterThan(missing!.readUInt32BE(20));
   });
 
   test("renders with no emoji", async () => {
