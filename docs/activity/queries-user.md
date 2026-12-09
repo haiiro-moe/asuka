@@ -35,6 +35,35 @@ qualifies for is omitted.
 
 Ties go to the lower user id.
 
+Night owl and earliest bird come from one grouped read of the messages before 08:00 UTC. The
+fastest replier comes from one join of the period's replies onto their parents (by the unique
+`message_id`), whose per-reply delays come back for the medians; members with fewer than 10 are
+dropped in code.
+
+## Reading a period
+
+The `activity_messages` log holds over a million rows on a real server, so how a period is read
+matters more than the arithmetic. `queries/scan.ts` decides it, for these views and the admin ones
+(`docs/activity/queries-admin.md`):
+
+- **A period that reaches back to the table's first row** (`all`, or any `from` at or before the
+  oldest `ts`) is read with one plain table scan (`NOT INDEXED`), and the `ts` bounds every row
+  already meets are left out (the upper bound stays only if some row is at or after `to`).
+  SQLite would otherwise walk the `ts` index over every row and fetch each one out of order,
+  which measured two to four times slower than the scan on a 1.5 M row copy. `periodScan` reads
+  the oldest and newest `ts` from the index (two lookups) to decide.
+- **Any other period** keeps the `from <= ts < to` range, served by the `ts` index.
+- **Exclusion after grouping.** `notExcluded` costs a lookup per row and per column. Where the
+  channel and parent columns are already the group key (`channelFavourites`, the message counts
+  of `channelHealth`), the query groups without it and drops the excluded groups afterwards
+  (`visibleChannel`), with the same result. Elsewhere the cheap tests (hour band, "is a reply",
+  "has attachments") come before `notExcluded` in the `WHERE`, so it runs on fewer rows.
+
+Results are identical either way: every rewrite was compared view by view and period by period
+against the previous queries on a production copy, with the real exclusion list, with none, and
+with one that hides busy channels and a thread.
+`queries/scan.test.ts` checks that a whole-period read and an index read of the same rows agree.
+
 ## Voice readiness
 
 Everything derived from voice is withheld until the voice log holds two whole UTC months

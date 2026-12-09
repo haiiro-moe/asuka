@@ -8,10 +8,10 @@
  * arrays and a zero heatmap. See docs/activity/queries-user.md.
  */
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
-import type { SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { db, schema } from "../../../db/index.ts";
 import { notExcluded } from "../exclusion.ts";
+import { binaryCompare, col, periodScan, visibleChannel } from "./scan.ts";
 import { weekdayHour } from "../time.ts";
 import { voiceReady } from "../voice-ready.ts";
 import type { Period } from "../time.ts";
@@ -40,12 +40,6 @@ function emptyGrid(): number[][] {
 /** Wrap a grid with its maximum. */
 function heatmap(cells: number[][]): Heatmap {
   return { cells, max: Math.max(0, ...cells.flat()) };
-}
-
-/** Condition: message rows of the period outside excluded channels. */
-function messagesIn(p: Period) {
-  const m = schema.activityMessages;
-  return and(gte(m.ts, p.from), lt(m.ts, p.to), notExcluded(m.channelId, m.parentChannelId));
 }
 
 /** Voice segments that overlap the period, as [channel, user, start, end] clipped to it. */
@@ -81,17 +75,19 @@ function voiceSegments(p: Period) {
  */
 export function rhythm(p: Period, voiceOk: boolean = voiceReady()): Rhythm {
   const m = schema.activityMessages;
-  // Unix day 0 was a Thursday, so +3 makes Monday 0.
-  const weekday = sql<number>`((${m.ts} / 86400) + 3) % 7`;
-  const hour = sql<number>`(${m.ts} % 86400) / 3600`;
+  const scan = periodScan(m, m.ts, p);
+  // One integer per weekday-hour cell, weekday * 24 + hour, so the grouping
+  // sorts small keys (measured cheaper than grouping by channel too and
+  // filtering afterwards). Unix day 0 was a Thursday, so +3 makes Monday 0.
+  const cell = sql<number>`(((${m.ts} / 86400) + 3) % 7) * 24 + (${m.ts} % 86400) / 3600`;
   const rows = db
-    .select({ weekday, hour, n: sql<number>`count(*)` })
-    .from(m)
-    .where(messagesIn(p))
-    .groupBy(weekday, hour)
+    .select({ cell, n: sql<number>`count(*)` })
+    .from(scan.source)
+    .where(and(scan.ts, notExcluded(m.channelId, m.parentChannelId)))
+    .groupBy(cell)
     .all();
   const msgGrid = emptyGrid();
-  for (const r of rows) msgGrid[r.weekday]![r.hour]! += r.n;
+  for (const r of rows) msgGrid[Math.floor(r.cell / 24)]![r.cell % 24]! += r.n;
 
   const voiceGrid = emptyGrid();
   for (const s of voiceOk ? voiceSegments(p) : []) {
@@ -105,10 +101,16 @@ export function rhythm(p: Period, voiceOk: boolean = voiceReady()): Rhythm {
   return { messages: heatmap(msgGrid), voice: voiceOk ? heatmap(voiceGrid) : null };
 }
 
-/** Condition: text-emoji rows of the period outside excluded channels. */
+/**
+ * Text-emoji rows of the period outside excluded channels: `source` for a
+ * grouped read of the whole period (a full scan when the period reaches back to
+ * the first row, see scan.ts) and the condition `where`. The condition alone
+ * also suits a read from the plain table, such as one keyed by emoji.
+ */
 function textEmojiIn(p: Period) {
   const e = schema.activityEmoji;
-  return and(gte(e.ts, p.from), lt(e.ts, p.to), notExcluded(e.channelId, e.parentChannelId));
+  const scan = periodScan(e, e.ts, p);
+  return { source: scan.source, where: and(scan.ts, notExcluded(e.channelId, e.parentChannelId)) };
 }
 
 /** Condition: reactions of the period that were not removed, outside excluded channels. */
@@ -117,14 +119,19 @@ function liveReactionsIn(p: Period) {
   return and(gte(r.addedAt, p.from), lt(r.addedAt, p.to), isNull(r.removedAt), notExcluded(r.channelId, r.parentChannelId));
 }
 
-/** Total uses per emoji, most used first, ties by key. One grouped scan per table. */
-function emojiTotals(p: Period): EmojiRow[] {
+/**
+ * Total uses per emoji, most used first, ties by key. One grouped scan per table.
+ *
+ * @param p - The period.
+ * @param textIn - The period's text-emoji read ({@link textEmojiIn}), when the caller already has it.
+ */
+function emojiTotals(p: Period, textIn = textEmojiIn(p)): EmojiRow[] {
   const e = schema.activityEmoji;
   const r = schema.activityReactions;
   const text = db
-    .select({ emoji: e.emoji, name: sql<string | null>`max(${e.name})`, n: sql<number>`sum(${e.count})` })
-    .from(e)
-    .where(textEmojiIn(p))
+    .select({ emoji: col<string>(e.emoji), name: sql<string | null>`max(${e.name})`, n: sql<number>`sum(${e.count})` })
+    .from(textIn.source)
+    .where(textIn.where)
     .groupBy(e.emoji)
     .all();
   const reacts = db
@@ -163,7 +170,8 @@ export function emojiLeaderboard(p: Period, limit = 20): EmojiRow[] {
  * @param top - How many emoji to follow. Defaults to 5.
  */
 export function emojiTrend(p: Period, top = 5): EmojiSeries[] {
-  const rows = emojiTotals(p).slice(0, top);
+  const textIn = textEmojiIn(p);
+  const rows = emojiTotals(p, textIn).slice(0, top);
   if (rows.length === 0) return [];
   const e = schema.activityEmoji;
   const r = schema.activityReactions;
@@ -171,7 +179,7 @@ export function emojiTrend(p: Period, top = 5): EmojiSeries[] {
 
   let start = p.from;
   if (p.from === 0) {
-    const t = db.select({ v: sql<number | null>`min(${e.ts})` }).from(e).where(and(textEmojiIn(p), inArray(e.emoji, keys))).get();
+    const t = db.select({ v: sql<number | null>`min(${e.ts})` }).from(e).where(and(inArray(e.emoji, keys), textIn.where)).get();
     const a = db.select({ v: sql<number | null>`min(${r.addedAt})` }).from(r).where(and(liveReactionsIn(p), inArray(r.emoji, keys))).get();
     start = Math.min(t?.v ?? Infinity, a?.v ?? Infinity);
   }
@@ -181,7 +189,7 @@ export function emojiTrend(p: Period, top = 5): EmojiSeries[] {
   const text = db
     .select({ emoji: e.emoji, w: textWeek, n: sql<number>`sum(${e.count})` })
     .from(e)
-    .where(and(textEmojiIn(p), inArray(e.emoji, keys)))
+    .where(and(inArray(e.emoji, keys), textIn.where))
     .groupBy(e.emoji, textWeek)
     .all();
   const reacts = db
@@ -243,14 +251,19 @@ export function mostReacted(p: Period, limit = 10): ReactedRow[] {
  */
 export function channelFavourites(p: Period): ChannelRow[] {
   const m = schema.activityMessages;
-  const count = sql<number>`count(*)`;
+  const scan = periodScan(m, m.ts, p);
+  const visible = visibleChannel();
+  // Grouped without the exclusion filter, which is applied to the groups (see scan.ts).
+  // SQL hands the groups back by (channel, parent); the stable sort keeps that order for ties.
   return db
-    .select({ channelId: m.channelId, parentChannelId: m.parentChannelId, count })
-    .from(m)
-    .where(messagesIn(p))
+    .select({ channelId: col<string>(m.channelId), parentChannelId: col<string | null>(m.parentChannelId), count: sql<number>`count(*)` })
+    .from(scan.source)
+    .where(scan.ts)
     .groupBy(m.channelId, m.parentChannelId)
-    .orderBy(desc(count), m.channelId)
-    .all();
+    .orderBy(m.channelId, m.parentChannelId)
+    .all()
+    .filter((r) => visible(r.channelId, r.parentChannelId))
+    .sort((a, b) => b.count - a.count || binaryCompare(a.channelId, b.channelId));
 }
 
 /**
@@ -277,9 +290,13 @@ export function voiceFavourites(p: Period, voiceOk: boolean = voiceReady()): Cha
  */
 export function sharing(p: Period): SharingRow[] {
   const m = schema.activityMessages;
+  const scan = periodScan(m, m.ts, p);
+  const visible = notExcluded(m.channelId, m.parentChannelId);
   /** Occurrences of a kind in the comma list; the kinds never contain one another. */
   const occurrences = (kind: string) =>
     sql<number>`coalesce(sum((length(${m.attachmentKinds}) - length(replace(${m.attachmentKinds}, ${kind}, ''))) / ${kind.length}), 0)`;
+  // A message without attachments or stickers adds 0 to every sum, so it is
+  // skipped before the costlier exclusion check (the cheap test comes first).
   const media = db
     .select({
       image: occurrences("image"),
@@ -287,14 +304,14 @@ export function sharing(p: Period): SharingRow[] {
       audio: occurrences("audio"),
       stickers: sql<number>`coalesce(sum(${m.stickerCount}), 0)`,
     })
-    .from(m)
-    .where(messagesIn(p))
+    .from(scan.source)
+    .where(and(sql`(${m.attachmentKinds} != '' or ${m.stickerCount} != 0)`, scan.ts, visible))
     .get();
   // Identical domain lists are grouped in SQL; only the distinct lists are split here.
   const lists = db
-    .select({ domains: m.linkDomains, n: sql<number>`count(*)` })
-    .from(m)
-    .where(and(messagesIn(p), sql`${m.linkDomains} != ''`))
+    .select({ domains: col<string>(m.linkDomains), n: sql<number>`count(*)` })
+    .from(scan.source)
+    .where(and(sql`${m.linkDomains} != ''`, scan.ts, visible))
     .groupBy(m.linkDomains)
     .all();
 
@@ -340,6 +357,47 @@ function median(xs: number[]): number {
 const MIN_REPLIES = 10;
 
 /**
+ * Reply times per member: for every reply sent in the period outside excluded
+ * channels whose parent was recorded and is not in an excluded channel, the
+ * seconds from the parent to the reply (never below 0).
+ *
+ * One join, driven from the replies (a table scan for a whole period, else the
+ * `ts` index), with one lookup of the parent by its unique `message_id` per
+ * reply. It replaces a count of qualifying members followed by the same join
+ * for them, so the parents are looked up once.
+ *
+ * @param p - The period, matched on the reply's time.
+ * @returns Each member's reply times, in no particular order.
+ */
+function replyDelays(p: Period): Map<string, number[]> {
+  const m = schema.activityMessages;
+  const parent = alias(schema.activityMessages, "parent");
+  // Only the `ts` condition is taken: SQLite then scans for a whole period and
+  // uses the ts index otherwise, which suits the join.
+  const { ts } = periodScan(m, m.ts, p);
+  const rows = db
+    .select({ userId: m.userId, delay: sql<number>`max(0, ${m.ts} - ${parent.ts})` })
+    .from(m)
+    .innerJoin(parent, eq(parent.messageId, m.replyToMessageId))
+    .where(
+      and(
+        isNotNull(m.replyToMessageId),
+        ts,
+        notExcluded(m.channelId, m.parentChannelId),
+        notExcluded(parent.channelId, parent.parentChannelId),
+      ),
+    )
+    .all();
+  const delays = new Map<string, number[]>();
+  for (const r of rows) {
+    const list = delays.get(r.userId);
+    if (list) list.push(r.delay);
+    else delays.set(r.userId, [r.delay]);
+  }
+  return delays;
+}
+
+/**
  * The period's awards; an award nobody qualifies for is left out.
  *
  * - `night-owl`: most messages 00:00 to 04:59 UTC (value: messages).
@@ -355,23 +413,29 @@ const MIN_REPLIES = 10;
  */
 export function awards(p: Period, voiceOk: boolean = voiceReady()): Award[] {
   const m = schema.activityMessages;
+  const scan = periodScan(m, m.ts, p);
+  const visible = notExcluded(m.channelId, m.parentChannelId);
   const hour = sql<number>`(${m.ts} % 86400) / 3600`;
-  const tally = (key: Award["key"], range: SQL) => {
-    const rows = db
-      .select({ userId: m.userId, n: sql<number>`count(*)` })
-      .from(m)
-      .where(and(messagesIn(p), range))
-      .groupBy(m.userId)
-      .all();
-    return top(key, new Map(rows.map((r) => [r.userId, r.n])));
-  };
-  const owl = tally("night-owl", sql`${hour} < 5`);
-  const bird = tally("earliest-bird", sql`${hour} >= 5 and ${hour} < 8`);
+  // Night owl and earliest bird in one pass over the messages before 08:00 UTC.
+  // The hour test comes first, so the exclusion check runs on those rows only.
+  // A member with no message in a band is left out of that band's tally.
+  const early = db
+    .select({
+      userId: col<string>(m.userId),
+      owl: sql<number>`sum(case when ${hour} < 5 then 1 else 0 end)`,
+      bird: sql<number>`sum(case when ${hour} >= 5 then 1 else 0 end)`,
+    })
+    .from(scan.source)
+    .where(and(sql`${hour} < 8`, scan.ts, visible))
+    .groupBy(m.userId)
+    .all();
+  const owl = top("night-owl", new Map(early.filter((r) => r.owl > 0).map((r) => [r.userId, r.owl])));
+  const bird = top("earliest-bird", new Map(early.filter((r) => r.bird > 0).map((r) => [r.userId, r.bird])));
 
   const replyRows = db
-    .select({ userId: m.replyToUserId, n: sql<number>`count(*)` })
-    .from(m)
-    .where(and(messagesIn(p), isNotNull(m.replyToUserId), sql`${m.replyToUserId} != ${m.userId}`))
+    .select({ userId: col<string>(m.replyToUserId), n: sql<number>`count(*)` })
+    .from(scan.source)
+    .where(and(isNotNull(m.replyToUserId), sql`${m.replyToUserId} != ${m.userId}`, scan.ts, visible))
     .groupBy(m.replyToUserId)
     .all();
   const replied = top("most-replied-to", new Map(replyRows.map((r) => [r.userId!, r.n])));
@@ -381,37 +445,9 @@ export function awards(p: Period, voiceOk: boolean = voiceReady()): Award[] {
     if (s.closed) voice.set(s.userId, Math.max(voice.get(s.userId) ?? 0, s.full));
   }
 
-  // Replies whose parent was recorded and is not in an excluded channel.
-  const parent = alias(schema.activityMessages, "parent");
-  const joined = and(
-    messagesIn(p),
-    isNotNull(m.replyToMessageId),
-    notExcluded(parent.channelId, parent.parentChannelId),
-  );
-  const qualifying = db
-    .select({ userId: m.userId })
-    .from(m)
-    .innerJoin(parent, eq(parent.messageId, m.replyToMessageId))
-    .where(joined)
-    .groupBy(m.userId)
-    .having(sql`count(*) >= ${MIN_REPLIES}`)
-    .all()
-    .map((r) => r.userId);
   const fastest = new Map<string, number>();
-  if (qualifying.length > 0) {
-    const delays = new Map<string, number[]>();
-    const rows = db
-      .select({ userId: m.userId, delay: sql<number>`max(0, ${m.ts} - ${parent.ts})` })
-      .from(m)
-      .innerJoin(parent, eq(parent.messageId, m.replyToMessageId))
-      .where(and(joined, inArray(m.userId, qualifying)))
-      .all();
-    for (const r of rows) {
-      const list = delays.get(r.userId) ?? [];
-      list.push(r.delay);
-      delays.set(r.userId, list);
-    }
-    for (const [userId, list] of delays) fastest.set(userId, median(list));
+  for (const [userId, list] of replyDelays(p)) {
+    if (list.length >= MIN_REPLIES) fastest.set(userId, median(list));
   }
 
   return [owl, bird, top("longest-voice", voice), top("fastest-replier", fastest, true), replied].filter(
