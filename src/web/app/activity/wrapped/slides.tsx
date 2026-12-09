@@ -13,23 +13,33 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import type { ServerWrapped, WrappedLinkResponse } from "../../../../plugins/activity/types/wrapped.ts";
 import { ActivityColumns, ActivityRank, type ActivityRankRow } from "../charts.tsx";
-import { hourName } from "../format.ts";
-import { Blobs, ErrorLine, InkButton, Loading, PromptLine, Saved, Window, cx, useReducedMotion } from "../../ui/index.ts";
+import { formatIsoDate, formatIsoRange, formatUtcDate, formatUtcTime, hourName } from "../format.ts";
+import { Blobs, Emoji, ErrorLine, InkButton, Loading, PromptLine, Saved, Window, cx, useReducedMotion } from "../../ui/index.ts";
+import { MessageView } from "./MessageView.tsx";
 import {
+  SERVER_EMOJI_SHOWN,
   STEP_MS,
+  TITLES_SHOWN,
   capitalise,
   classifyTap,
-  emojiKeyLabel,
   emojiLabel,
+  emojiName,
   formatNumber,
   go,
+  hourColumns,
   hourLabel,
+  hourlyOf,
   keyAction,
+  minutesLabel,
+  namesLine,
   ordinal,
   previewLine,
   readoutSize,
   segmentFill,
+  sharePercent,
   tick,
+  titlesPage,
+  titlesPages,
   titlesShown,
   veilFrame,
   type StoryState,
@@ -459,6 +469,26 @@ function Readout({ value, unit, tone = "c3" }: { value: string; unit?: string; t
   );
 }
 
+/**
+ * An emoji as a slide's big readout: a custom emoji as its 86px image, a unicode emoji as text at the
+ * readout size. Its text form (`:name:`) is the accessible name.
+ */
+function EmojiReadout({ emoji, name }: { emoji: string; name: string | null }) {
+  return (
+    <p className="disp text-[length:clamp(28px,13dvh,86px)] leading-none" aria-label={emojiLabel({ emoji, name })}>
+      <Emoji emoji={emoji} name={name} size={86} />
+    </p>
+  );
+}
+
+/**
+ * An emoji in a rank row or a stat cell: `<Emoji/>` at the body text size (16px) unless `size` says
+ * otherwise.
+ */
+function EmojiCell({ emoji, name, size = 16 }: { emoji: string; name: string | null; size?: 16 | 24 | 32 }) {
+  return <Emoji emoji={emoji} name={name} size={size} />;
+}
+
 /** A name or other long text in IBM at 32px, white. */
 function Big({ children }: { children: ReactNode }) {
   return <p className="text-nav break-words">{children}</p>;
@@ -480,8 +510,11 @@ function PreviewNote({ preview }: { preview: boolean }) {
 
 /** One cell of {@link Stats}. */
 interface Stat {
+  /** The cell's lowercase label; also its React key, so unique within one panel. */
   label: string;
-  value: string;
+  /** The figure: text, or markup such as an `<Emoji/>`. */
+  value: ReactNode;
+  /** A small subtle line under the figure. */
   note?: string;
 }
 
@@ -502,16 +535,26 @@ function Stats({ items }: { items: (Stat | false | null | undefined)[] }) {
   );
 }
 
-/** The 24 UTC hours as columns with only the busiest one drawn (gold), on the `fx-axis` line. */
-function HourColumns({ hour }: { hour: number }) {
-  const values = Array.from({ length: 24 }, (_, i) => (i === hour ? 1 : 0));
+/**
+ * The 24 UTC hours as columns on the `fx-axis` line, the busiest one in gold. With the snapshot's
+ * hourly counts (`hourlyMessages`) every hour is drawn to scale in foam. Without them (older
+ * snapshots) the other hours are short, even stand-ins in the dim `highlight-med` tone, so the chart
+ * never pretends to know their sizes (see `hourColumns`).
+ *
+ * @param props.hour - The busiest UTC hour.
+ * @param props.hourly - The 24 counts from `hourlyOf`, or null.
+ */
+function HourColumns({ hour, hourly }: { hour: number; hourly: number[] | null }) {
+  const { values, measured } = hourColumns(hour, hourly);
   return (
-    <ActivityColumns
-      values={values}
-      nowIndex={hour}
-      axis={["00", "06", "12", "18", "23"]}
-      ariaLabel={`busiest hour of the day, utc: ${hourName(hour)}`}
-    />
+    <div className={measured ? undefined : "[&_.fx-cols>i:not(.now)]:bg-highlight-med"}>
+      <ActivityColumns
+        values={values}
+        nowIndex={hour}
+        axis={["00", "06", "12", "18", "23"]}
+        ariaLabel={`messages by hour of the day, utc; busiest ${hourName(hour)}`}
+      />
+    </div>
   );
 }
 
@@ -528,8 +571,8 @@ function Rank({ rows }: { rows: ActivityRankRow[] }) {
 }
 
 /**
- * The mirror bars: the server's messages per day over the year (foam, up) against the same during a
- * presidency (iris, down), from `serverActivityPercent`.
+ * The mirror bars: the server's messages per day over the year (foam, up) against the same during the
+ * member's presidency (iris, down), from `serverActivityPercent`.
  */
 function MirrorPair({ percent, them }: { percent: number; them: string }) {
   const year = 100;
@@ -554,9 +597,9 @@ function MirrorPair({ percent, them }: { percent: number; them: string }) {
   );
 }
 
-/** How the server's pace changed during a presidency, as a narrator sentence. */
-function activityLine(percent: number, who: "you" | "they"): string {
-  const held = who === "you" ? "while you held the chair" : "while they held the chair";
+/** How the server's pace changed during the member's presidency, as a narrator sentence. */
+function activityLine(percent: number): string {
+  const held = "while you held the chair";
   if (percent > 0) return `The server was ${percent}% busier per day ${held}.`;
   if (percent < 0) return `The server was ${-percent}% quieter per day ${held}.`;
   return `The server kept its usual pace ${held}.`;
@@ -641,6 +684,42 @@ function StoryCard({ src, alt }: { src: string; alt: string }) {
 /* ------------------------------------------------------------------------------------------------ */
 /* The personal story                                                                                */
 
+/**
+ * One titles slide: up to {@link TITLES_SHOWN} titles, each as `★ label` with its detail line, so every
+ * title the member earned is explained on some slide. The first slide also carries the count of all
+ * titles as its readout and the narrator line; later slides say which titles they hold
+ * (`titles 5 to 8 of 9`). Every one is labelled `titles`.
+ *
+ * @param props.titles - All of the member's titles, in the snapshot's order.
+ * @param props.page - Which titles slide, 0 for the first.
+ */
+function TitlesSlideView({ titles, page }: { titles: WrappedLinkResponse["data"]["titles"]; page: number }) {
+  const count = titles.length;
+  const { start, end } = titlesShown(count, page);
+  if (start >= end) return null;
+  const pages = titlesPages(count);
+  return (
+    <Slide label="titles">
+      {page === 0 && <Readout value={formatNumber(count)} unit={count === 1 ? "title" : "titles"} />}
+      {pages > 1 && (
+        <p className="text-label text-subtle">
+          {end - start === 1 ? `title ${start + 1}` : `titles ${start + 1} to ${end}`} of {formatNumber(count)}
+        </p>
+      )}
+      <ul className="flex flex-col gap-2">
+        {titles.slice(start, end).map((t) => (
+          <li key={t.key} className="flex flex-col">
+            <span className="c3">★ {t.label}</span>
+            <span className="text-label text-subtle">{t.detail}</span>
+          </li>
+        ))}
+      </ul>
+      {page === 0 && <Nar>You took {count === 1 ? "a title" : `${formatNumber(count)} titles`} this year.</Nar>}
+      {page > 0 && page === pages - 1 && <Nar>That is every title you took.</Nar>}
+    </Slide>
+  );
+}
+
 /** Props of {@link PersonalSlideView}. */
 export interface PersonalSlideViewProps {
   /** The slide to draw (from `personalSlides`). */
@@ -658,6 +737,8 @@ export interface PersonalSlideViewProps {
  */
 export function PersonalSlideView({ slide, res, cardUrl }: PersonalSlideViewProps) {
   const d = res.data;
+  const page = titlesPage(slide);
+  if (page !== null) return <TitlesSlideView titles={d.titles} page={page} />;
   switch (slide) {
     case "intro":
       return (
@@ -692,7 +773,7 @@ export function PersonalSlideView({ slide, res, cardUrl }: PersonalSlideViewProp
       return (
         <Slide label="busiest hour, utc">
           <Readout value={hourLabel(h)} />
-          <HourColumns hour={h} />
+          <HourColumns hour={h} hourly={hourlyOf(d)} />
           <Nar>{hourLine(h)} All times are UTC.</Nar>
         </Slide>
       );
@@ -702,9 +783,11 @@ export function PersonalSlideView({ slide, res, cardUrl }: PersonalSlideViewProp
       if (!top) return null;
       return (
         <Slide label="top emoji">
-          <Readout value={emojiLabel(top)} tone={null} />
+          <EmojiReadout emoji={top.emoji} name={top.name} />
           <Nar>You reached for it {plural(top.count, "time", "times")}.</Nar>
-          {d.topEmoji.length > 1 && <Rank rows={d.topEmoji.map((e) => ({ label: emojiLabel(e), value: e.count }))} />}
+          {d.topEmoji.length > 1 && (
+            <Rank rows={d.topEmoji.map((e) => ({ label: <EmojiCell emoji={e.emoji} name={e.name} />, value: e.count }))} />
+          )}
         </Slide>
       );
     }
@@ -783,29 +866,14 @@ export function PersonalSlideView({ slide, res, cardUrl }: PersonalSlideViewProp
                 note: p.votePercent !== null ? `${p.votePercent}% of the vote` : undefined,
               },
               { label: "messages in office", value: formatNumber(p.messagesInOffice), note: `${hours(p.perDay)} a day` },
-              p.topEmojiInOffice !== null && { label: "emoji in office", value: emojiKeyLabel(p.topEmojiInOffice, d.topEmoji) },
+              p.topEmojiInOffice !== null && {
+                label: "emoji in office",
+                value: <EmojiCell emoji={p.topEmojiInOffice} name={emojiName(p.topEmojiInOffice, d.topEmoji)} />,
+              },
             ]}
           />
           <MirrorPair percent={p.serverActivityPercent} them="your terms" />
-          <Nar>{activityLine(p.serverActivityPercent, "you")}</Nar>
-        </Slide>
-      );
-    }
-    case "titles": {
-      const { shown, more } = titlesShown(d.titles.length);
-      return (
-        <Slide label="titles">
-          <Readout value={String(d.titles.length)} unit={d.titles.length === 1 ? "title" : "titles"} />
-          <ul className="flex flex-col gap-2">
-            {d.titles.slice(0, shown).map((t) => (
-              <li key={t.key} className="flex flex-col">
-                <span className="c3">★ {t.label}</span>
-                <span className="text-label text-subtle">{t.detail}</span>
-              </li>
-            ))}
-          </ul>
-          {more > 0 && <p className="text-label text-subtle">and {formatNumber(more)} more</p>}
-          <Nar>You took {d.titles.length === 1 ? "a title" : `${d.titles.length} titles`} this year.</Nar>
+          <Nar>{activityLine(p.serverActivityPercent)}</Nar>
         </Slide>
       );
     }
@@ -837,9 +905,11 @@ export interface ServerSlideViewProps {
 }
 
 /**
- * One slide of the server story. Only the best pair, the best club's founder and the
- * president are named; voice figures are left out while they are null. A preview's intro carries the
- * preview line.
+ * One slide of the server story. Only the best pair, the best club's founder, the year's first writer,
+ * the people in the longest call and the author of the most reacted message are named, by display
+ * name. Voice figures are left out while they are null (the longest call also while voice is not
+ * ready), and every new part is skipped when an older snapshot lacks it. A stored `president` is no
+ * longer drawn. A preview's intro carries the preview line.
  */
 export function ServerSlideView({ slide, data: d, preview = false, cardUrl }: ServerSlideViewProps) {
   switch (slide) {
@@ -875,12 +945,17 @@ export function ServerSlideView({ slide, data: d, preview = false, cardUrl }: Se
         d.unusedCustomEmoji === 0
           ? "Every custom emoji got used at least once."
           : `${d.unusedCustomEmoji === 1 ? "One custom emoji" : `${formatNumber(d.unusedCustomEmoji)} custom emoji`} went unused all year.`;
+      const rows = d.topEmoji.slice(0, SERVER_EMOJI_SHOWN);
+      const total = d.totalEmojiUses ?? null;
       return (
         <Slide label="emoji">
-          {top ? <Readout value={emojiLabel(top)} tone={null} /> : <Big>no emoji</Big>}
-          {d.topEmoji.length > 0 && <Rank rows={d.topEmoji.map((e) => ({ label: emojiLabel(e), value: e.count }))} />}
+          {top ? <EmojiReadout emoji={top.emoji} name={top.name} /> : <Big>no emoji</Big>}
+          {rows.length > 0 && (
+            <Rank rows={rows.map((e) => ({ label: <EmojiCell emoji={e.emoji} name={e.name} />, value: e.count }))} />
+          )}
           <Nar>
             {top ? "" : "Nobody reached for an emoji this year. "}
+            {total !== null && total > 0 ? `The server reached for an emoji ${plural(total, "time", "times")}. ` : ""}
             {unused}
           </Nar>
         </Slide>
@@ -898,21 +973,69 @@ export function ServerSlideView({ slide, data: d, preview = false, cardUrl }: Se
         </Slide>
       );
     }
-    case "rhythm":
+    case "rhythm": {
+      const quiet = d.quietestHour ?? null;
       return (
         <Slide label="rhythm, utc">
           {d.busiestHour !== null && (
             <>
               <Readout value={hourLabel(d.busiestHour)} />
-              <HourColumns hour={d.busiestHour} />
+              <HourColumns hour={d.busiestHour} hourly={hourlyOf(d)} />
             </>
           )}
           <Nar>
             {d.busiestHour !== null ? `The server peaked at ${hourLabel(d.busiestHour)} UTC` : "The server had no busiest hour"}
             {d.busiestWeekday ? `, and ${capitalise(d.busiestWeekday)}s were the busiest.` : "."}
+            {quiet !== null ? ` It was quietest at ${hourLabel(quiet)}.` : ""}
           </Nar>
+          {quiet !== null && (
+            <Stats
+              items={[
+                d.busiestHour !== null && { label: "busiest hour", value: hourLabel(d.busiestHour) },
+                { label: "quietest hour", value: hourLabel(quiet) },
+              ]}
+            />
+          )}
         </Slide>
       );
+    }
+    case "days": {
+      const busy = d.busiestDay ?? null;
+      const quiet = d.quietestDay ?? null;
+      const talk = d.mostTalkersDay ?? null;
+      const run = d.longestRun ?? null;
+      if (!busy && !quiet && !talk && !run) return null;
+      return (
+        <Slide label="days">
+          {busy && (
+            <>
+              <Readout value={formatIsoDate(busy.date, false)} />
+              <Nar>
+                The busiest day was {formatIsoDate(busy.date)}, with {plural(busy.messages, "message", "messages")}.
+              </Nar>
+            </>
+          )}
+          <Stats
+            items={[
+              quiet && {
+                label: "quietest day",
+                value: formatIsoDate(quiet.date),
+                note: plural(quiet.messages, "message", "messages"),
+              },
+              talk && {
+                label: "most talkers",
+                value: formatIsoDate(talk.date),
+                note: `${plural(talk.talkers, "member", "members")} wrote`,
+              },
+              run && { label: "longest run", value: plural(run.days, "day", "days"), note: formatIsoRange(run.from, run.to) },
+            ]}
+          />
+          {run && run.days > 1 && (
+            <Nar>For {plural(run.days, "day", "days")} in a row, someone always had something to say.</Nar>
+          )}
+        </Slide>
+      );
+    }
     case "pair": {
       const p = d.bestPair;
       if (!p) return null;
@@ -955,24 +1078,59 @@ export function ServerSlideView({ slide, data: d, preview = false, cardUrl }: Se
         </Slide>
       );
     }
-    case "president": {
-      const p = d.president;
-      if (!p) return null;
+    case "records": {
+      const call = d.voiceReady ? (d.longestCall ?? null) : null;
+      const first = d.firstMessage ?? null;
+      const eoy = d.emojiOfTheYear ?? null;
+      const rising = d.risingChannel ?? null;
+      const ch = rising ? channelParts(rising.name, rising.parentName) : null;
+      if (!call && !first && !eoy && !rising) return null;
       return (
-        <Slide label="the president">
-          <Big>{p.name ?? "someone"}</Big>
-          <Nar>
-            They held the chair for {plural(p.daysInOffice, "day", "days")}
-            {p.terms > 1 ? ` over ${formatNumber(p.terms)} terms` : ""}, the longest this year.
-          </Nar>
+        <Slide label="records">
+          {first && (
+            <Nar>
+              {first.name ?? "Someone who has since left"} opened the year on {formatUtcDate(first.at)} at{" "}
+              {formatUtcTime(first.at)} UTC.
+            </Nar>
+          )}
           <Stats
             items={[
-              { label: "elections", value: formatNumber(p.elections) },
-              { label: "candidates", value: formatNumber(p.candidates) },
+              call && {
+                label: "longest call",
+                value: minutesLabel(call.minutes),
+                note: namesLine(call.names) || undefined,
+              },
+              eoy && {
+                label: "emoji of the year",
+                value: <EmojiCell emoji={eoy.emoji} name={eoy.name} size={32} />,
+                note: `${formatNumber(eoy.firstHalf)} uses, then ${formatNumber(eoy.secondHalf)}`,
+              },
+              ch &&
+                rising && {
+                  label: "rising channel",
+                  value: ch.label,
+                  note: [ch.sub, `${sharePercent(rising.fromShare)} to ${sharePercent(rising.toShare)} of messages`]
+                    .filter(Boolean)
+                    .join(", "),
+                },
             ]}
           />
-          <MirrorPair percent={p.serverActivityPercent} them="their terms" />
-          <Nar>{activityLine(p.serverActivityPercent, "they")}</Nar>
+          {eoy && <Nar>The emoji of the year is the one that rose fastest from the first half to the second.</Nar>}
+        </Slide>
+      );
+    }
+    case "message": {
+      const m = d.mostReactedMessage ?? null;
+      if (!m) return null;
+      const who = m.authorName ?? "Someone who has since left";
+      const where = m.channelName ? `#${m.channelName}` : "a channel";
+      return (
+        <Slide label="the most reacted message">
+          <Readout value={formatNumber(m.reactions)} unit={m.reactions === 1 ? "reaction" : "reactions"} />
+          <MessageView value={m} />
+          <Nar>
+            {who} wrote it in {where} on {formatUtcDate(m.at)}, and {plural(m.reactions, "member", "members")} reacted.
+          </Nar>
         </Slide>
       );
     }

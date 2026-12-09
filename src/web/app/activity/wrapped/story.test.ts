@@ -4,7 +4,19 @@ import {
   STEPS_PER_SLIDE,
   TITLES_SHOWN,
   classifyTap,
-  emojiKeyLabel,
+  emojiName,
+  hasDays,
+  hasRecords,
+  hourColumns,
+  hourlyOf,
+  FLAT_HOUR,
+  minutesLabel,
+  namesLine,
+  sharePercent,
+  SERVER_EMOJI_SHOWN,
+  titlesPage,
+  titlesPages,
+  titlesSlide,
   previewLine,
   storyLabel,
   titlesShown,
@@ -127,23 +139,64 @@ describe("personalSlides", () => {
   });
 });
 
+/** The server snapshot fields added in December 2026, all present. */
+function newServerFields(): Partial<ServerWrapped> {
+  return {
+    busiestDay: { date: "2026-03-07", messages: 4210 },
+    quietestDay: { date: "2026-08-14", messages: 12 },
+    mostTalkersDay: { date: "2026-03-07", talkers: 48 },
+    longestRun: { days: 214, from: "2026-01-01", to: "2026-08-02" },
+    quietestHour: 6,
+    totalEmojiUses: 12345,
+    emojiOfTheYear: { emoji: "custom:9", name: "blob", firstHalf: 12, secondHalf: 80 },
+    longestCall: { minutes: 185, names: ["mika", "rin"] },
+    firstMessage: { name: "sol", at: Date.UTC(2026, 0, 1, 0, 3) / 1000 },
+    risingChannel: { name: "art", parentName: null, fromShare: 0.04, toShare: 0.11 },
+    mostReactedMessage: {
+      message: { id: "1", content: "hi", flags: 0, attachments: [], embeds: [], stickers: [], components: [] },
+      authorName: "mika",
+      authorAvatar: null,
+      channelName: "general",
+      reactions: 31,
+      at: Date.UTC(2026, 4, 2) / 1000,
+    },
+  };
+}
+
 describe("serverSlides", () => {
-  test("has the fixed nine slides when every part is present", () => {
-    expect(serverSlides(serverData())).toEqual([
+  test("has every slide in order when every part is present, and never a president slide", () => {
+    expect(serverSlides(serverData(newServerFields()))).toEqual([
       "intro",
       "totals",
       "emoji",
       "channels",
       "rhythm",
+      "days",
       "pair",
       "club",
-      "president",
+      "records",
+      "message",
       "outro",
     ]);
   });
 
-  test("skips pair, club and president when they are null", () => {
-    expect(serverSlides(serverData({ bestPair: null, bestClub: null, president: null }))).toEqual([
+  test("an older snapshot without the new fields still plays, without them and without its president", () => {
+    expect(serverSlides(serverData())).toEqual(["intro", "totals", "emoji", "channels", "rhythm", "pair", "club", "outro"]);
+  });
+
+  test("skips pair and club when they are null, and the new slides when their fields are null", () => {
+    const nulls: Partial<ServerWrapped> = {
+      busiestDay: null,
+      quietestDay: null,
+      mostTalkersDay: null,
+      longestRun: null,
+      emojiOfTheYear: null,
+      longestCall: null,
+      firstMessage: null,
+      risingChannel: null,
+      mostReactedMessage: null,
+    };
+    expect(serverSlides(serverData({ bestPair: null, bestClub: null, president: null, ...nulls }))).toEqual([
       "intro",
       "totals",
       "emoji",
@@ -151,6 +204,52 @@ describe("serverSlides", () => {
       "rhythm",
       "outro",
     ]);
+  });
+
+  test("one field is enough for the days and records slides", () => {
+    expect(hasDays(serverData({ longestRun: { days: 3, from: "2026-01-01", to: "2026-01-03" } }))).toBe(true);
+    expect(hasDays(serverData({ quietestDay: { date: "2026-01-01", messages: 1 } }))).toBe(true);
+    expect(hasDays(serverData())).toBe(false);
+    expect(hasRecords(serverData({ firstMessage: { name: null, at: 1 } }))).toBe(true);
+    expect(hasRecords(serverData({ risingChannel: { name: "a", parentName: null, fromShare: 0, toShare: 1 } }))).toBe(true);
+    expect(hasRecords(serverData())).toBe(false);
+  });
+
+  test("a longest call never makes a records slide while voice is not ready", () => {
+    const call = { longestCall: { minutes: 90, names: ["a"] } };
+    expect(hasRecords(serverData({ ...call, voiceReady: false }))).toBe(false);
+    expect(hasRecords(serverData({ ...call, voiceReady: true }))).toBe(true);
+  });
+
+  test("the emoji slide ranks five", () => {
+    expect(SERVER_EMOJI_SHOWN).toBe(5);
+  });
+});
+
+describe("hour columns", () => {
+  const hourly = Array.from({ length: 24 }, (_, i) => i * 2);
+
+  test("hourlyOf reads 24 counts and rejects anything else", () => {
+    expect(hourlyOf({ ...fullData(), hourlyMessages: hourly } as WrappedData)).toEqual(hourly);
+    expect(hourlyOf(fullData())).toBeNull();
+    expect(hourlyOf({ ...fullData(), hourlyMessages: [1, 2, 3] } as WrappedData)).toBeNull();
+    expect(hourlyOf({ ...serverData(), hourlyMessages: [...hourly.slice(1), -1] } as ServerWrapped)).toBeNull();
+    expect(hourlyOf({ ...serverData(), hourlyMessages: [...hourly.slice(1), "x"] } as unknown as ServerWrapped)).toBeNull();
+  });
+
+  test("all 24 hours are drawn from the real counts", () => {
+    const cols = hourColumns(23, hourly);
+    expect(cols).toEqual({ values: hourly, measured: true });
+    expect(cols.values).toHaveLength(24);
+  });
+
+  test("without counts every hour is a short stand-in and the busiest stands full height", () => {
+    const cols = hourColumns(5, null);
+    expect(cols.measured).toBe(false);
+    expect(cols.values).toHaveLength(24);
+    expect(cols.values[5]).toBe(1);
+    expect(cols.values.filter((v) => v === FLAT_HOUR)).toHaveLength(23);
+    expect(cols.values.every((v) => v > 0)).toBe(true);
   });
 });
 
@@ -254,11 +353,35 @@ describe("labels", () => {
     expect(emojiLabel({ emoji: "🐟", name: null })).toBe("🐟");
   });
 
-  test("emojiKeyLabel resolves a custom key from the known emoji", () => {
+  test("emojiName resolves a custom key's name from the known emoji", () => {
     const known = [{ emoji: "custom:99", name: "fish", count: 1 }];
-    expect(emojiKeyLabel("custom:99", known)).toBe(":fish:");
-    expect(emojiKeyLabel("custom:7", known)).toBe(":custom:");
-    expect(emojiKeyLabel("🐟", known)).toBe("🐟");
+    expect(emojiName("custom:99", known)).toBe("fish");
+    expect(emojiName("custom:7", known)).toBeNull();
+    expect(emojiName("🐟", known)).toBeNull();
+  });
+
+  test("minutesLabel writes minutes, then hours and padded minutes", () => {
+    expect(minutesLabel(42)).toBe("42m");
+    expect(minutesLabel(60)).toBe("1h 00m");
+    expect(minutesLabel(185)).toBe("3h 05m");
+    expect(minutesLabel(-3)).toBe("0m");
+    expect(minutesLabel(Number.NaN)).toBe("0m");
+  });
+
+  test("sharePercent turns a fraction into a whole percent", () => {
+    expect(sharePercent(0.04)).toBe("4%");
+    expect(sharePercent(0.105)).toBe("11%");
+    expect(sharePercent(1)).toBe("100%");
+    expect(sharePercent(Number.NaN)).toBe("0%");
+  });
+
+  test("namesLine lists names, counts the rest and names a departed member plainly", () => {
+    expect(namesLine([])).toBe("");
+    expect(namesLine(["mika"])).toBe("mika");
+    expect(namesLine(["mika", "rin"])).toBe("mika and rin");
+    expect(namesLine(["mika", "rin", "sol"])).toBe("mika, rin and sol");
+    expect(namesLine(["mika", "rin", "sol", "ash"])).toBe("mika, rin, sol and 1 other");
+    expect(namesLine(["mika", null, "sol", "ash", "kai"])).toBe("mika, someone who left, sol and 2 others");
   });
 
   test("readoutSize keeps short readouts at 86px and never goes below 64px", () => {
@@ -300,13 +423,44 @@ describe("classifyTap", () => {
   });
 });
 
-describe("titlesShown", () => {
-  test("shows up to four titles and counts the rest", () => {
+describe("titles slides", () => {
+  test("four titles to a slide", () => {
     expect(TITLES_SHOWN).toBe(4);
-    expect(titlesShown(0)).toEqual({ shown: 0, more: 0 });
-    expect(titlesShown(3)).toEqual({ shown: 3, more: 0 });
-    expect(titlesShown(4)).toEqual({ shown: 4, more: 0 });
-    expect(titlesShown(7)).toEqual({ shown: 4, more: 3 });
+    expect([0, 1, 4, 5, 8, 9, 40].map((n) => titlesPages(n))).toEqual([0, 1, 1, 2, 2, 3, 10]);
+  });
+
+  test("titlesShown gives each slide its own range, covering every title once", () => {
+    expect(titlesShown(0)).toEqual({ start: 0, end: 0 });
+    expect(titlesShown(3)).toEqual({ start: 0, end: 3 });
+    expect(titlesShown(7, 0)).toEqual({ start: 0, end: 4 });
+    expect(titlesShown(7, 1)).toEqual({ start: 4, end: 7 });
+    expect(titlesShown(7, 2)).toEqual({ start: 7, end: 7 });
+    const seen: number[] = [];
+    for (let p = 0; p < titlesPages(41); p++) {
+      const { start, end } = titlesShown(41, p);
+      for (let i = start; i < end; i++) seen.push(i);
+    }
+    expect(seen).toEqual(Array.from({ length: 41 }, (_, i) => i));
+  });
+
+  test("slide ids round-trip and never collide", () => {
+    expect([0, 1, 2].map(titlesSlide)).toEqual(["titles", "titles-2", "titles-3"]);
+    expect([0, 1, 2].map((p) => titlesPage(titlesSlide(p)))).toEqual([0, 1, 2]);
+    expect(titlesPage("titles-1")).toBeNull();
+    expect(titlesPage("outro")).toBeNull();
+    expect(titlesPage("titlesx")).toBeNull();
+  });
+
+  test("personalSlides adds one titles slide per four titles, before the outro", () => {
+    const titles = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `t${i}`, label: `t${i}`, detail: "d" }));
+    expect(personalSlides(fullData({ titles: titles(4) })).filter((s) => titlesPage(s) !== null)).toEqual(["titles"]);
+    const nine = personalSlides(fullData({ titles: titles(9) }));
+    expect(nine.slice(-4)).toEqual(["titles", "titles-2", "titles-3", "outro"]);
+    expect(new Set(nine).size).toBe(nine.length);
+  });
+
+  test("no titles, no titles slide", () => {
+    expect(personalSlides(fullData({ titles: [] })).some((s) => titlesPage(s) !== null)).toBe(false);
   });
 });
 

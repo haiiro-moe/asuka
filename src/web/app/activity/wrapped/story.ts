@@ -127,18 +127,59 @@ export function classifyTap(dx: number, dy: number, ms: number, x: number, width
 
 /* ------------------------------------------------------------------------------------------------ */
 
-/** How many titles the titles slide lists before it says `and n more`. */
+/** How many titles one titles slide lists; more titles get more titles slides. */
 export const TITLES_SHOWN = 4;
 
 /**
- * How many of a member's titles the titles slide lists, and how many it only counts.
+ * How many titles slides a member's titles need, {@link TITLES_SHOWN} to a slide: 0 for none.
  *
  * @param count - The member's titles.
- * @param max - The most to list; defaults to {@link TITLES_SHOWN}.
+ * @param max - Titles per slide; defaults to {@link TITLES_SHOWN}.
  */
-export function titlesShown(count: number, max: number = TITLES_SHOWN): { shown: number; more: number } {
-  const shown = Math.min(Math.max(0, count), max);
-  return { shown, more: Math.max(0, count - shown) };
+export function titlesPages(count: number, max: number = TITLES_SHOWN): number {
+  if (!(count > 0) || !(max > 0)) return 0;
+  return Math.ceil(count / max);
+}
+
+/**
+ * Which of a member's titles one titles slide lists: the half-open range `start..end` of the
+ * snapshot's `titles`. Every title lands on exactly one slide, so none goes unexplained.
+ *
+ * @param count - The member's titles.
+ * @param page - The titles slide, 0 for the first (see {@link titlesPage}).
+ * @param max - Titles per slide; defaults to {@link TITLES_SHOWN}.
+ */
+export function titlesShown(count: number, page = 0, max: number = TITLES_SHOWN): { start: number; end: number } {
+  const total = Math.max(0, count);
+  const start = Math.min(total, Math.max(0, Math.trunc(page)) * max);
+  return { start, end: Math.min(total, start + max) };
+}
+
+/** A titles slide's id: `titles`, then `titles-2`, `titles-3`, ... (see {@link titlesSlide}). */
+export type TitlesSlide = "titles" | `titles-${number}`;
+
+/**
+ * The slide id of a titles slide: `titles` for the first, `titles-2`, `titles-3`, ... after it, so
+ * every slide id in a story stays unique.
+ *
+ * @param page - The titles slide, 0 for the first.
+ */
+export function titlesSlide(page: number): TitlesSlide {
+  return page <= 0 ? "titles" : `titles-${page + 1}`;
+}
+
+/**
+ * Reads a slide id back as a titles slide: 0 for `titles`, 1 for `titles-2`, and so on; null for any
+ * other slide.
+ *
+ * @param slide - A slide id from {@link personalSlides}.
+ */
+export function titlesPage(slide: string): number | null {
+  if (slide === "titles") return 0;
+  const m = /^titles-(\d+)$/.exec(slide);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 2 ? n - 1 : null;
 }
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -153,7 +194,7 @@ export type PersonalSlide =
   | "soulmate"
   | "club"
   | "president"
-  | "titles"
+  | TitlesSlide
   | "outro";
 
 /**
@@ -163,7 +204,8 @@ export type PersonalSlide =
  * - `messages` needs at least one message, `hour` a busiest hour, `emoji` a top emoji;
  * - `voice` is skipped while `voiceHours` is null (voice withheld until two whole months of data);
  * - `soulmate` needs a soulmate or a most-replied-to member;
- * - `club` only when `data.club`, `president` only when `data.presidency`, `titles` only with titles.
+ * - `club` only when `data.club`, `president` only when `data.presidency`;
+ * - the titles slides only with titles, one per {@link TITLES_SHOWN} titles (`titles`, `titles-2`, ...).
  *
  * @param data - The link holder's snapshot.
  */
@@ -176,27 +218,98 @@ export function personalSlides(data: WrappedData): PersonalSlide[] {
   if (data.soulmateId !== null || data.mostRepliedToId !== null) out.push("soulmate");
   if (data.club) out.push("club");
   if (data.presidency) out.push("president");
-  if (data.titles.length > 0) out.push("titles");
+  for (let page = 0; page < titlesPages(data.titles.length); page++) out.push(titlesSlide(page));
   out.push("outro");
   return out;
 }
 
 /** The slides of the server story, in the order they play. */
-export type ServerSlide = "intro" | "totals" | "emoji" | "channels" | "rhythm" | "pair" | "club" | "president" | "outro";
+export type ServerSlide =
+  | "intro"
+  | "totals"
+  | "emoji"
+  | "channels"
+  | "rhythm"
+  | "days"
+  | "pair"
+  | "club"
+  | "records"
+  | "message"
+  | "outro";
 
 /**
- * The server story's slides: the fixed nine, with `pair`, `club` and `president` left out when that part
- * of the snapshot is null (the best pair is null when the server has none).
+ * True when the server snapshot has anything for the `days` slide: a busiest or quietest day, a
+ * most-talkers day or a longest run.
+ *
+ * @param data - The server snapshot.
+ */
+export function hasDays(data: ServerWrapped): boolean {
+  return !!(data.busiestDay || data.quietestDay || data.mostTalkersDay || data.longestRun);
+}
+
+/**
+ * True when the server snapshot has anything for the `records` slide: a longest call, a first message,
+ * an emoji of the year or a rising channel. The longest call counts only while voice is ready, so a
+ * voice-less snapshot never shows one.
+ *
+ * @param data - The server snapshot.
+ */
+export function hasRecords(data: ServerWrapped): boolean {
+  return !!((data.voiceReady && data.longestCall) || data.firstMessage || data.emojiOfTheYear || data.risingChannel);
+}
+
+/**
+ * The server story's slides. Intro, totals, emoji, channels, rhythm and outro are always there; the
+ * others only when their part of the snapshot is there:
+ *
+ * - `days` per {@link hasDays}; `pair` with a best pair; `club` with a best club;
+ * - `records` per {@link hasRecords}; `message` with the year's most reacted message.
+ *
+ * Snapshots stored before December 2026 have none of the new fields and still play, without those
+ * slides. Their `president` is no longer shown.
  *
  * @param data - The server snapshot.
  */
 export function serverSlides(data: ServerWrapped): ServerSlide[] {
   const out: ServerSlide[] = ["intro", "totals", "emoji", "channels", "rhythm"];
+  if (hasDays(data)) out.push("days");
   if (data.bestPair) out.push("pair");
   if (data.bestClub) out.push("club");
-  if (data.president) out.push("president");
+  if (hasRecords(data)) out.push("records");
+  if (data.mostReactedMessage) out.push("message");
   out.push("outro");
   return out;
+}
+
+/* ------------------------------------------------------------------------------------------------ */
+
+/**
+ * The 24 hourly message counts a snapshot may carry as `hourlyMessages` (hour 0 first, UTC). The field
+ * is not in the shared types yet, so it is read through a local optional property; anything that is
+ * not 24 finite, non-negative numbers counts as absent (older snapshots).
+ *
+ * @param data - A member's or the server's snapshot.
+ */
+export function hourlyOf(data: WrappedData | ServerWrapped): number[] | null {
+  const v = (data as { hourlyMessages?: unknown }).hourlyMessages;
+  if (!Array.isArray(v) || v.length !== 24) return null;
+  return v.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0) ? (v as number[]) : null;
+}
+
+/** How tall the stand-in columns are, as a share of the busiest one, when the hourly counts are absent. */
+export const FLAT_HOUR = 0.06;
+
+/**
+ * The column heights of the busiest-hour chart. With the 24 real counts they are drawn as they are
+ * (`measured`); without them (older snapshots) every hour is a short, even stand-in column and only
+ * the busiest hour stands at full height, so the axis still reads as a whole day.
+ *
+ * @param busiest - The busiest UTC hour, 0 to 23.
+ * @param hourly - The 24 counts from {@link hourlyOf}, or null.
+ */
+export function hourColumns(busiest: number, hourly: number[] | null): { values: number[]; measured: boolean } {
+  if (hourly) return { values: hourly, measured: true };
+  return { values: Array.from({ length: 24 }, (_, i) => (i === busiest ? 1 : FLAT_HOUR)), measured: false };
 }
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -233,9 +346,8 @@ export function capitalise(s: string): string {
 }
 
 /**
- * How an emoji is written on a slide: a unicode emoji as itself (it is data), a custom one as `:name:`
- * (`:custom:` when its name is unknown). Custom emoji images are not fetched, so the page talks to no
- * other host.
+ * How an emoji is written as text, for accessible names: a unicode emoji as itself, a custom one as
+ * `:name:` (`:custom:` when its name is unknown). The slides themselves draw emoji with `<Emoji/>`.
  *
  * @param e - An emoji from a snapshot.
  */
@@ -245,15 +357,58 @@ export function emojiLabel(e: Pick<WrappedEmoji, "emoji" | "name">): string {
 }
 
 /**
- * {@link emojiLabel} for a bare emoji key (such as `presidency.topEmojiInOffice`), taking a custom
- * emoji's name from a list of known emoji when one matches.
+ * The name of an emoji key (such as `presidency.topEmojiInOffice`), taken from a list of known emoji
+ * when one matches; null when none does. Passed to `<Emoji name>`, so a custom emoji whose image fails
+ * still reads `:name:`.
  *
  * @param key - The unicode emoji or `custom:<id>`.
  * @param known - Emoji with names, for example the snapshot's `topEmoji`.
  */
-export function emojiKeyLabel(key: string, known: readonly Pick<WrappedEmoji, "emoji" | "name">[]): string {
-  const hit = known.find((e) => e.emoji === key);
-  return emojiLabel({ emoji: key, name: hit?.name ?? null });
+export function emojiName(key: string, known: readonly Pick<WrappedEmoji, "emoji" | "name">[]): string | null {
+  return known.find((e) => e.emoji === key)?.name ?? null;
+}
+
+/** How many emoji the server story's emoji slide ranks. */
+export const SERVER_EMOJI_SHOWN = 5;
+
+/**
+ * A length of time in minutes as the slides write it: `42m` under an hour, `3h 05m` from one hour.
+ *
+ * @param minutes - Whole or fractional minutes; negative and non-finite values count as 0.
+ */
+export function minutesLabel(minutes: number): string {
+  const m = Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/**
+ * A share of the server's messages as a whole percent, `11%`. The snapshot stores a share as a
+ * fraction from 0 to 1.
+ *
+ * @param share - The fraction.
+ */
+export function sharePercent(share: number): string {
+  return `${Number.isFinite(share) ? Math.round(share * 100) : 0}%`;
+}
+
+/**
+ * Names as a short list: `mika`, `mika and rin`, `mika, rin and sol`, then `mika, rin, sol and 2
+ * others`. A null name (a member the bot no longer knows) reads `someone who left`.
+ *
+ * @param names - The names, in the snapshot's order.
+ * @param max - How many to name before counting the rest; at least 1.
+ */
+export function namesLine(names: readonly (string | null)[], max = 3): string {
+  const all = names.map((n) => n ?? "someone who left");
+  if (all.length === 0) return "";
+  const keep = Math.max(1, max);
+  if (all.length > keep) {
+    const rest = all.length - keep;
+    return `${all.slice(0, keep).join(", ")} and ${rest === 1 ? "1 other" : `${rest} others`}`;
+  }
+  if (all.length === 1) return all[0]!;
+  return `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`;
 }
 
 /**
