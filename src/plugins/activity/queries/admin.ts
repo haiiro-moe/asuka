@@ -15,7 +15,7 @@ import { db, schema } from "../../../db/index.ts";
 import { notExcluded } from "../exclusion.ts";
 import { QUIET_DAYS } from "../time.ts";
 import { voiceReady } from "../voice-ready.ts";
-import { col, periodScan, visibleChannel } from "./scan.ts";
+import { before, col, periodScan, visibleChannel } from "./scan.ts";
 import { voicePairs, voiceSpansIn } from "./voice-overlap.ts";
 import type { Period } from "../time.ts";
 import type {
@@ -382,7 +382,7 @@ export function channelHealth(p: Period): ChannelHealthRow[] {
   // upper bound can drop a row, and only when some row reaches it.
   const t = alias(activityMessages, "t");
   const r = alias(activityMessages, "r");
-  const upper = (ts: SQLiteColumn) => (scan.ts === undefined ? undefined : lt(ts, p.to));
+  const upper = (ts: SQLiteColumn) => (scan.ts === undefined ? undefined : before(ts, p.to));
   const answered = db
     .select({ channelId: t.channelId, delay: sql<number>`min(${r.ts} - ${t.ts})` })
     .from(r)

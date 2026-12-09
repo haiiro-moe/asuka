@@ -23,6 +23,18 @@ import { db } from "../../../db/index.ts";
 import { excludedChannelIds } from "../exclusion.ts";
 import type { Period } from "../time.ts";
 
+/**
+ * `column < to` written so that no index can serve it (`+column`): the upper
+ * bound of a whole-period read must not turn it back into a walk of the `ts`
+ * index, also when the query reads the plain table (a join).
+ *
+ * @param column - The time column.
+ * @param to - The exclusive end.
+ */
+export function before(column: SQLiteColumn, to: number): SQL {
+  return sql`+${column} < ${to}`;
+}
+
 /** The way to read one table for one period. */
 export interface PeriodScan {
   /**
@@ -55,7 +67,8 @@ export function timeBounds(table: SQLiteTable, column: SQLiteColumn): { min: num
  * Decide how to read `table` for the period `p`.
  *
  * - The period starts at or before the first row: a full scan, with only the
- *   upper bound kept, and that only if some row is at or after `p.to`.
+ *   upper bound kept, and that only if some row is at or after `p.to` (as
+ *   {@link before}, so the planner keeps the scan).
  * - Otherwise: the table with the usual `from <= ts < to` range, which the
  *   planner serves from the `ts` index.
  *
@@ -70,7 +83,7 @@ export function periodScan(table: SQLiteTable, column: SQLiteColumn, p: Period):
   const bounds = timeBounds(table, column);
   if (bounds === null || p.from <= bounds.min) {
     const source = sql`${table} not indexed`;
-    const ts = bounds !== null && bounds.max >= p.to ? lt(column, p.to) : undefined;
+    const ts = bounds !== null && bounds.max >= p.to ? before(column, p.to) : undefined;
     return { source, ts, whole: true };
   }
   return { source: table, ts: and(gte(column, p.from), lt(column, p.to)), whole: false };
