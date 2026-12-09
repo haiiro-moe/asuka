@@ -1,9 +1,11 @@
 # Performance: seeing freezes and keeping them short
 
-Everything in the bot runs on one thread: the Discord gateway, `Bun.serve` and
-every database query. `bun:sqlite` is synchronous, so a 2 second statistics query
-freezes message handling and every other web request for 2 seconds. Nothing
-used to log it. This page covers how freezes are made visible (`src/core/lag.ts`),
+The bot runs on one thread: the Discord gateway, `Bun.serve` and most database
+queries. `bun:sqlite` is synchronous, so a 2 second query on that thread
+freezes message handling and every other web request for 2 seconds. The heavy
+activity statistics reads are the exception: they run in a worker thread with
+their own connection (see [activity/workers.md](activity/workers.md)). Nothing
+used to log a freeze. This page covers how freezes are made visible (`src/core/lag.ts`),
 the connection settings that make queries cheaper (`src/db/index.ts`), the planner
 maintenance (`src/plugins/activity/maintenance.ts`) and how to measure a change
 (`scripts/profile-routes.ts`).
@@ -93,7 +95,16 @@ DISCORD_TOKEN=x CLIENT_ID=x CLIENT_SECRET=x GUILD_ID=1 NODE_ENV=production \
 ... bun scripts/profile-routes.ts /tmp/copy.sqlite --compare before.json
 ```
 
-Notes: one fresh process per run, because the 10-minute memo would otherwise serve the
+Notes: one fresh process per run, because the memo (fresh for 10 minutes) would otherwise serve the
 second call; run it three times and compare medians, because other work on the machine
 moves single runs by 30 percent; a warm local copy understates production, where the page
-cache is smaller than the database. Delete the copy afterwards.
+cache is smaller than the database. The script calls the route handlers in the same
+process, and the activity reads run in the worker, so it measures worker round trips one
+at a time (see [activity/workers.md](activity/workers.md)); set `ACTIVITY_READ_WORKER=off`
+to time the queries inline. Delete the copy afterwards.
+
+## After deploying
+
+Restart the service, then watch `journalctl -u asuka -f` for `[lag]` and `[slow]` lines.
+Wrapped snapshots are stored, so after a deploy the admin should discard any Wrapped preview
+and run the processing again: old snapshots still render but lack the new fields.

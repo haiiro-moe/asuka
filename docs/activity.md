@@ -124,6 +124,8 @@ and [web-wrapped.md](activity/web-wrapped.md) for the story pages.
 | [queries-president.md](activity/queries-president.md) | the president tier and its privacy rules: hidden small counts, fixed periods, no subtraction |
 | [queries-admin.md](activity/queries-admin.md) | the admin tier, with names |
 | [wrapped.md](activity/wrapped.md) | Wrapped server side: snapshots, links, the three steps, sign-ups, DMs, cards, `/wrapped`, routes and the private preview |
+| [workers.md](activity/workers.md) | the read worker and the warm memo: how activity reads run off the main thread and stay fresh |
+| [wrapped-message.md](activity/wrapped-message.md) | the most reacted message of the year, kept in full in the server snapshot with its media |
 | [web.md](activity/web.md) | the activity web shell: page registry, chart wrappers, data hook, config controls |
 | [web-user.md](activity/web-user.md) | the everyone-tier page |
 | [web-president.md](activity/web-president.md) | the president page, numbers only |

@@ -76,9 +76,12 @@ argument (default: a fresh check) so a caller can reuse one result.
 
 The heavy views (`awards`, `emoji`, `emoji-trend`, `emoji-graveyard`, `channels`, `sharing`,
 `rhythm`, `reacted`, `voice`) keep their query result in a small in-memory memo (`api/memo.ts`),
-keyed by route, `?period=`, the ten-minute window the request falls in and, for the voice views,
-whether voice is ready (for `emoji-graveyard`, the guild's emoji ids). A burst of page loads runs
-each query once per window, so the numbers can be up to ten minutes stale. Names from the guild
+keyed by route, `?period=`, the exclusion list and, for the voice views, whether voice is ready (for
+`emoji-graveyard`, the guild's emoji ids). A result is fresh for ten minutes after it is computed and
+is then served stale for up to an hour while one background refresh runs per key, so a burst of page
+loads runs each query once and the numbers can be up to ten minutes old. The heavy views are warmed
+every nine minutes, and the queries themselves run in the read worker, not on the main thread (see
+[workers.md](workers.md)). Names from the guild
 cache are added on every call, outside the memo. None of these views depends on who asks, so none
 is keyed by user id (`userMemo` takes a `userId` for a view that would). The memo holds at most
 256 results and drops the least recently used first.

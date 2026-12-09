@@ -61,8 +61,9 @@ route layer, so the query stays free of discord.js (see "Channel health" below).
     two weeks ago gives about 3 buckets, not one per week since 1970. With no data at all it
     starts one week before the week that contains `p.to`, so the arrays are short (2 buckets) but
     never empty.
-- **Aggregation happens in SQL.** These queries run synchronously in the bot's process, next to the
-  Discord gateway, so they never load a period's rows into JavaScript: counts, sums, weekly buckets
+- **Aggregation happens in SQL.** These queries run in the read worker (see [workers.md](workers.md)), off the
+  Discord gateway's thread. `drift`, `channelHealth`, `clubsAndEvents`, `relations` and `memberInspect`
+  are memoised and may be up to ten minutes old. They never load a period's rows into JavaScript: counts, sums, weekly buckets
   and top lists are `GROUP BY`s, and only grouped rows come back (the one exception is the list of
   answered messages' reply delays, which `channelHealth` needs for a median).
 - **Sorting is stable:** biggest first, ties broken by id or name, so two requests with the same

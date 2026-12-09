@@ -65,10 +65,11 @@ Voice stays hidden until two whole months of voice data exist. The page never dr
   the name arrives).
 - Threads are channels. `/channels` and `/voice` rows show the thread's own name and a muted
   `thread in #parent` line. A name the bot has not seen falls back to the channel id.
-- Emoji keys are a unicode character (drawn as is) or `custom:<id>` (drawn `:name:`, or `custom <id>`
-  when the name is unknown). The graveyard (`GraveyardEmoji`: `id`, `name`) is a plain table of
-  `:name:` rows (`graveyardLabel`; `a custom emoji` when the name is unknown, never the id) with a
-  subtle `never used`, no rank colour, position or 0, first 20 and then a count of the rest.
+- Emoji keys are a unicode character or `custom:<id>`, drawn with the `Emoji` component (a custom one as
+  its cached image from `/api/emoji/<id>.png`, falling back to `:name:`, or `:custom:` when the name is
+  unknown; see [emoji-images](../emoji-images.md)). The graveyard (`GraveyardEmoji`: `id`, `name`) is a
+  plain table of `Emoji` rows (never the id) with a subtle `never used`, no rank colour, position or 0,
+  first 20 and then a count of the rest.
 - The most reacted table (`NamedReactedRow`) shows `#channelName`, and for a thread a subtle
   `thread in #parentChannelName` line under it (`reactedChannel`); an unknown name reads `a channel`
   (`thread in a channel`), never `#<id>`.
