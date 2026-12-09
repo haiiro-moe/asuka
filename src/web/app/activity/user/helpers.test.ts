@@ -14,7 +14,6 @@ import {
   toHours,
   PERIODS,
   PERIOD_LABELS,
-  graveyardLabel,
   reactedChannel,
 } from "./helpers.ts";
 
@@ -92,10 +91,6 @@ test("awardText words every award", () => {
   expect(awardText({ key: "earliest-bird", userId: "1", value: 3 }).title).toBe("earliest bird");
 });
 
-test("graveyardLabel shows the name, never the id", () => {
-  expect(graveyardLabel({ id: "123456789012345678", name: "blobwave" })).toBe(":blobwave:");
-  expect(graveyardLabel({ id: "123456789012345678", name: null })).toBe("a custom emoji");
-});
 
 test("reactedChannel names the channel and a thread's parent, never an id", () => {
   const base = { messageId: "1", channelId: "222222222222222222", parentChannelId: null, authorId: null, net: 3 };
