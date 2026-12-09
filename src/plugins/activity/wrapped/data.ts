@@ -19,10 +19,11 @@ import type { Period } from "../time.ts";
 import type { WrappedData, WrappedEmoji } from "../types/wrapped.ts";
 import { clubFor, clubYearStats, presidencyFor, presidencyTermsIn, yearPeriod } from "./extras.ts";
 import type { ClubYearStats, TermInYear } from "./extras.ts";
-import { titleAwards, titlesFor } from "./titles.ts";
+import { titleAwards, titlesFor, yearScan } from "./titles.ts";
 import type { TitleAward } from "./titles.ts";
 import { voiceReadinessForYear } from "../voice-ready.ts";
 import { memberVoiceOverlaps } from "../queries/voice-overlap.ts";
+import type { YearScan } from "../queries/wrapped/year-scan.ts";
 
 /** How many emoji a snapshot lists. */
 const TOP_EMOJI = 3;
@@ -48,7 +49,7 @@ export function yearBounds(year: number): Period {
 
 /**
  * Year aggregates shared by every member's snapshot: club stats, presidency
- * terms and title winners. A run computes them once with
+ * terms, the year's message scan and title winners. A run computes them once with
  * {@link wrappedShared} and passes them to {@link buildWrapped}.
  */
 export interface WrappedShared {
@@ -58,6 +59,11 @@ export interface WrappedShared {
   terms: TermInYear[];
   /** {@link titleAwards} for the year. */
   awards: TitleAward[];
+  /**
+   * The year's messages read once ({@link yearScan}); the titles use it and the
+   * server snapshot reuses it (days, hours, channels), so a run reads the year once.
+   */
+  scan: YearScan;
   /**
    * Whether voice figures may be shown (`voiceReadinessForYear(year).ready`, checked once
    * per run). When false every voice-derived figure is left out.
@@ -77,7 +83,8 @@ export function wrappedShared(year: number, voiceReady: boolean = voiceReadiness
   const signature = exclusionSignature();
   const clubs = clubYearStats(year, voiceReady);
   const terms = presidencyTermsIn(year);
-  const shared = { clubs, terms, awards: titleAwards(year, { clubs, terms, voiceReady }), voiceReady };
+  const scan = yearScan(year);
+  const shared = { clubs, terms, scan, awards: titleAwards(year, { clubs, terms, voiceReady, scan }), voiceReady };
   builtUnder.set(shared, signature);
   return shared;
 }
@@ -233,7 +240,8 @@ export function leftMemberIds(): Set<string> {
 /**
  * Build a member's Wrapped for one UTC calendar year.
  *
- * - `messages`, `busiestHour`, `busiestDay`, `topChannelId`: the member's messages.
+ * - `messages`, `busiestHour`, `hourlyMessages` (all 24 UTC hours), `busiestDay`,
+ *   `topChannelId`: the member's messages.
  * - `voiceHours`: their voice segments, clipped to the year.
  * - `topEmoji`: emoji in their message text plus reactions they added and did
  *   not remove, merged by emoji, at most three.
@@ -274,16 +282,14 @@ export function buildWrapped(userId: string, year: number, shared?: WrappedShare
   const reactions = reactionCount(userId, from, to);
   if (messages === 0 && !voiceSeconds && reactions === 0) return null;
 
+  // All 24 hours in one grouped query; the busiest is the first at the highest count.
   const hourExpr = sql<number>`cast(strftime('%H', ${m.ts}, 'unixepoch') as integer)`;
-  const busiestHour =
-    db
-      .select({ hour: hourExpr, n: count() })
-      .from(m)
-      .where(msgWhere)
-      .groupBy(hourExpr)
-      .orderBy(desc(count()), asc(hourExpr))
-      .limit(1)
-      .get()?.hour ?? null;
+  const hourlyMessages = new Array<number>(24).fill(0);
+  for (const row of db.select({ hour: hourExpr, n: count() }).from(m).where(msgWhere).groupBy(hourExpr).all()) {
+    hourlyMessages[Number(row.hour)] = row.n;
+  }
+  const busiestCount = Math.max(...hourlyMessages);
+  const busiestHour = busiestCount > 0 ? hourlyMessages.indexOf(busiestCount) : null;
 
   const dayExpr = sql<number>`cast(strftime('%w', ${m.ts}, 'unixepoch') as integer)`;
   const day = db
@@ -333,6 +339,7 @@ export function buildWrapped(userId: string, year: number, shared?: WrappedShare
     voiceHours: voiceSeconds === null ? null : Math.round(voiceSeconds / 360) / 10,
     topEmoji: topEmoji(userId, from, to),
     busiestHour,
+    hourlyMessages,
     busiestDay,
     soulmateId,
     mostRepliedToId,

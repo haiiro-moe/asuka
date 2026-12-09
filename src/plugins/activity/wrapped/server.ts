@@ -2,40 +2,52 @@
  * The server-wide Wrapped: the whole server's year as one public story at
  * `/wrapped/s/<token>`.
  *
- * Only three kinds of people are named in it: the best pair, the best club's
- * founder and the president. The Wrapped DM opt-in plays no part here: it
- * decides only who is sent a DM, never who is in the data. Names are resolved when the snapshot is built and
- * stored in it, so opening the public story never calls Discord.
+ * Members are named only in the year's records: the best pair, the best club's
+ * founder, who sent the year's first message, who was in the longest call and
+ * the author of the most reacted message. The Wrapped DM opt-in plays no part
+ * here: it decides only who is sent a DM, never who is in the data. Names are
+ * resolved when the snapshot is built and stored in it, so opening the public
+ * story never calls Discord.
  *
- * Every number is aggregated in SQL. See docs/activity/wrapped.md.
+ * Every number is aggregated in SQL; the year's messages are read once
+ * (`queries/wrapped/year-scan.ts`, shared with the titles). See
+ * docs/activity/wrapped.md.
  *
  * @packageDocumentation
  */
-import { and, count, desc, eq, gte, isNotNull, lt, ne, sql } from "drizzle-orm";
+import { and, count, eq, gte, isNotNull, lt, ne, sql } from "drizzle-orm";
 import { env } from "../../../config/env.ts";
 import type { BotContext } from "../../../core/plugin.ts";
 import { nowSec } from "../../../core/util.ts";
 import { db, schema } from "../../../db/index.ts";
 import { notExcluded } from "../exclusion.ts";
 import { voicePairs, voiceSpansIn } from "../queries/voice-overlap.ts";
+import { emojiGrowth, risingChannel, totalEmojiUses } from "../queries/wrapped/server.ts";
+import { longestVoiceCall } from "../queries/wrapped/voice.ts";
+import { messagesAtPositions } from "../queries/wrapped/year-scan.ts";
+import type { ServerDayRow, YearScan } from "../queries/wrapped/year-scan.ts";
 import { voiceReadinessForYear } from "../voice-ready.ts";
 import type { ServerWrapped } from "../types/wrapped.ts";
-import {
-  clubYearStats,
-  electionsIn,
-  emojiTotals,
-  presidencyFor,
-  presidencyTermsIn,
-  presidentsOf,
-  yearPeriod,
-} from "./extras.ts";
-import type { ClubYearStats, TermInYear } from "./extras.ts";
+import { clubYearStats, elapsedYear, emojiTotals, yearPeriod } from "./extras.ts";
+import type { ClubYearStats } from "./extras.ts";
 import { VOICE_OVERLAP_SECONDS_PER_POINT } from "./data.ts";
 import { newToken } from "./links.ts";
+import { fetchMostReactedMessage } from "./message-of-the-year.ts";
 import { getPreviewServerByToken } from "./preview.ts";
+import { yearScan } from "./titles.ts";
 
-/** Weekday names by SQLite `strftime('%w')` (0 = Sunday). */
+/** Weekday names by `(day + 4) % 7` of a unix day, as SQLite's `strftime('%w')` (0 = Sunday). */
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+/** How many emoji the server story lists. */
+export const SERVER_TOP_EMOJI = 5;
+/** Uses a custom emoji needs over the elapsed year to be the emoji of the year. */
+export const EMOJI_OF_THE_YEAR_MIN_USES = 20;
+/** Messages a channel needs over the elapsed year to be the rising channel. */
+export const RISING_CHANNEL_MIN_MESSAGES = 500;
+
+/** Seconds in a day. */
+const DAY = 86400;
 
 /** Looks up display names while a snapshot is built. Returns null for unknown ids. */
 export interface ServerNameLookup {
@@ -55,27 +67,78 @@ export interface ServerWrappedDeps {
   voiceReady?: boolean;
   /** Year aggregates already computed by a run. */
   clubs?: ClubYearStats[];
-  terms?: TermInYear[];
+  /** The year's message scan a run already made (`WrappedShared.scan`); made here when left out. */
+  scan?: YearScan;
+  /** The current time, unix seconds, for the halves of the elapsed year (default now). */
+  now?: number;
 }
 
 /** A lookup that knows no names. */
 const NO_NAMES: ServerNameLookup = { member: () => null, channel: () => null };
 
+/** A unix day start as `YYYY-MM-DD`. */
+function isoDay(ts: number): string {
+  return new Date(ts * 1000).toISOString().slice(0, 10);
+}
+
+/** The first row with the best value by `better` (strictly better replaces), so ties keep the earliest. */
+function pick<T>(rows: T[], better: (a: T, b: T) => boolean): T | null {
+  let best: T | null = null;
+  for (const row of rows) if (best === null || better(row, best)) best = row;
+  return best;
+}
+
+/**
+ * The day records of a year: the busiest and quietest day (by messages), the
+ * day with the most distinct writers and the longest run of consecutive days
+ * with a message. Ties go to the earliest day.
+ *
+ * @param days - Every UTC day with a message, in date order.
+ */
+export function dayRecords(days: ServerDayRow[]): Pick<ServerWrapped, "busiestDay" | "quietestDay" | "mostTalkersDay" | "longestRun"> {
+  const busiest = pick(days, (a, b) => a.messages > b.messages);
+  const quietest = pick(days, (a, b) => a.messages < b.messages);
+  const talkers = pick(days, (a, b) => a.talkers > b.talkers);
+  let run: { days: number; from: number; to: number } | null = null;
+  let start = 0;
+  for (let i = 0; i < days.length; i++) {
+    if (i === 0 || days[i]!.day - days[i - 1]!.day !== DAY) start = i;
+    const len = i - start + 1;
+    if (run === null || len > run.days) run = { days: len, from: days[start]!.day, to: days[i]!.day };
+  }
+  return {
+    busiestDay: busiest ? { date: isoDay(busiest.day), messages: busiest.messages } : null,
+    quietestDay: quietest ? { date: isoDay(quietest.day), messages: quietest.messages } : null,
+    mostTalkersDay: talkers ? { date: isoDay(talkers.day), talkers: talkers.talkers } : null,
+    longestRun: run ? { days: run.days, from: isoDay(run.from), to: isoDay(run.to) } : null,
+  };
+}
+
 /**
  * Build the server's Wrapped for a UTC calendar year.
  *
- * - `messages`, `speakers`, `busiestHour`, `busiestWeekday`: all messages that year.
+ * - `messages`, `speakers`, `hourlyMessages`, `busiestHour`, `quietestHour`,
+ *   `busiestWeekday`, the day records (`busiestDay`, `quietestDay`,
+ *   `mostTalkersDay`, `longestRun`) and `topChannels` (5, by the message's own
+ *   channel, so a thread is a channel of its own and carries its parent's
+ *   name): the year's message scan. Ties go to the earliest hour or day and
+ *   to Monday first.
  * - `voiceHours`: all voice segments, clipped to the year; null while voice is
  *   not ready (`voice-ready.ts`), when voice is also left out of the best pair
- *   (`bestPair.voiceHours` null) and of the "nobody did anything" check.
- * - `topEmoji` (3) and `unusedCustomEmoji`: text and reactions merged.
- * - `topChannels` (5): grouped by the message's own channel, so a thread is a
- *   channel of its own and carries its parent's name.
+ *   (`bestPair.voiceHours` null), `longestCall` and the "nobody did anything" check.
+ * - `topEmoji` (5), `totalEmojiUses` and `unusedCustomEmoji`: text and reactions merged.
+ * - `emojiOfTheYear`: the custom emoji whose use grew most between the halves of
+ *   the elapsed year, with {@link EMOJI_OF_THE_YEAR_MIN_USES} uses.
+ * - `risingChannel`: the channel whose share of messages grew most between the
+ *   halves, with {@link RISING_CHANNEL_MIN_MESSAGES} messages.
+ * - `firstMessage`: who wrote the year's first message and when (never what).
+ * - `longestCall`: the longest stretch with two or more members in one voice
+ *   channel, with the names of everyone in it.
  * - `bestPair`: the two members with the highest weight of replies between
  *   them (1 each) and voice time together (1 per 10 minutes). It is the top pair or nobody: no runner-up is named instead.
  * - `bestClub`: the approved club with the most messages, with its founder's name.
- * - `president`: whoever held the chair longest that year, with the number of
- *   elections that started that year and the members who stood in them.
+ * - `president` is no longer built (older snapshots keep it); `mostReactedMessage`
+ *   needs Discord and is added by {@link buildServerSnapshot}.
  *
  * Excluded channels are left out everywhere.
  *
@@ -84,109 +147,120 @@ const NO_NAMES: ServerNameLookup = { member: () => null, channel: () => null };
  * @returns The snapshot, or null when nobody wrote or spoke that year.
  */
 export function buildServerWrapped(year: number, deps: ServerWrappedDeps = {}): ServerWrapped | null {
-  const { from, to } = yearPeriod(year);
+  const period = yearPeriod(year);
+  const { from, to } = period;
+  const now = deps.now ?? nowSec();
+  const elapsed = elapsedYear(year, now);
+  const mid = elapsed.from + Math.floor((elapsed.to - elapsed.from) / 2);
   const names = deps.names ?? NO_NAMES;
   const voiceReady = deps.voiceReady ?? voiceReadinessForYear(year).ready;
-  const m = schema.activityMessages;
   const v = schema.activityVoice;
-  const msgYear = and(gte(m.ts, from), lt(m.ts, to), notExcluded(m.channelId, m.parentChannelId));
 
-  const totals = db
-    .select({ messages: count(), speakers: sql<number>`count(distinct ${m.userId})` })
-    .from(m)
-    .where(msgYear)
-    .get();
-  const messages = totals?.messages ?? 0;
+  const scan = deps.scan ?? yearScan(year, now);
+  const messages = scan.messages;
   const vEnd = sql`coalesce(${v.endedAt}, ${v.lastSeenAt})`;
   const voiceSeconds = !voiceReady
     ? null
     : Number(
-    db
-      .select({ s: sql<number | null>`sum(max(0, min(${vEnd}, ${to}) - max(${v.startedAt}, ${from})))` })
-      .from(v)
-      .where(and(lt(v.startedAt, to), sql`${vEnd} > ${from}`, notExcluded(v.channelId)))
-      .get()?.s ?? 0,
-  );
+        db
+          .select({ s: sql<number | null>`sum(max(0, min(${vEnd}, ${to}) - max(${v.startedAt}, ${from})))` })
+          .from(v)
+          .where(and(lt(v.startedAt, to), sql`${vEnd} > ${from}`, notExcluded(v.channelId)))
+          .get()?.s ?? 0,
+      );
   if (messages === 0 && !voiceSeconds) return null;
 
-  const spans = [{ from, to }];
+  const spans = [period];
   const emojiKeys = (deps.guildEmojiIds ?? []).map((id) => `custom:${id}`);
   const usedCustom = emojiTotals({ spans, keys: emojiKeys, limit: emojiKeys.length || 1 }).length;
 
-  const topChannels = db
-    .select({ channelId: m.channelId, parentId: sql<string | null>`max(${m.parentChannelId})`, n: count() })
-    .from(m)
-    .where(msgYear)
-    .groupBy(m.channelId)
-    .orderBy(desc(count()), m.channelId)
-    .limit(5)
-    .all()
-    .map((row) => {
-      const own = names.channel(row.channelId);
-      const parentName = row.parentId ? (own?.parentName ?? names.channel(row.parentId)?.name ?? null) : null;
-      return { channelId: row.channelId, name: own?.name ?? null, parentName, count: row.n };
-    });
+  /** A channel's name, and its parent's name when it is a thread. */
+  const channelNames = (channelId: string, parentId: string | null) => {
+    const own = names.channel(channelId);
+    const parentName = parentId ? (own?.parentName ?? names.channel(parentId)?.name ?? null) : null;
+    return { name: own?.name ?? null, parentName };
+  };
+  const topChannels = scan.channels
+    .slice(0, 5)
+    .map((c) => ({ channelId: c.channelId, ...channelNames(c.channelId, c.parentId), count: c.firstHalf + c.secondHalf }));
 
-  const hourExpr = sql<number>`cast(strftime('%H', ${m.ts}, 'unixepoch') as integer)`;
-  const busiestHour =
-    db.select({ h: hourExpr }).from(m).where(msgYear).groupBy(hourExpr).orderBy(desc(count()), hourExpr).limit(1).get()?.h ?? null;
-  const dayExpr = sql<number>`cast(strftime('%w', ${m.ts}, 'unixepoch') as integer)`;
-  const day = db
-    .select({ d: dayExpr })
-    .from(m)
-    .where(msgYear)
-    .groupBy(dayExpr)
-    .orderBy(desc(count()), sql`(${dayExpr} + 6) % 7`)
-    .limit(1)
-    .get();
+  const hourly = scan.hourly;
+  const busiestHour = messages > 0 ? hourly.indexOf(Math.max(...hourly)) : null;
+  const quietestHour = messages > 0 ? hourly.indexOf(Math.min(...hourly)) : null;
+  const perWeekday = new Array<number>(7).fill(0);
+  for (const d of scan.days) perWeekday[(d.day / DAY + 4) % 7]! += d.messages;
+  // Monday first on a tie, as the member snapshot does.
+  const weekdayOrder = [1, 2, 3, 4, 5, 6, 0];
+  const busiestWeekdayIndex = messages > 0 ? pick(weekdayOrder, (a, b) => perWeekday[a]! > perWeekday[b]!) : null;
 
   const pair = bestPairOf(from, to, voiceReady);
-  const bestPair =
-    pair
-      ? {
-          aId: pair.aId,
-          aName: names.member(pair.aId),
-          bId: pair.bId,
-          bName: names.member(pair.bId),
-          replies: pair.replies,
-          voiceHours: voiceReady ? Math.round(pair.seconds / 360) / 10 : null,
-        }
-      : null;
+  const bestPair = pair
+    ? {
+        aId: pair.aId,
+        aName: names.member(pair.aId),
+        bId: pair.bId,
+        bName: names.member(pair.bId),
+        replies: pair.replies,
+        voiceHours: voiceReady ? Math.round(pair.seconds / 360) / 10 : null,
+      }
+    : null;
 
   const clubs = deps.clubs ?? clubYearStats(year, voiceReady);
   const top = clubs.filter((c) => c.messages > 0).sort((a, b) => b.messages - a.messages || a.clubId - b.clubId)[0];
   const bestClub = top ? { name: top.name, founderName: names.member(top.ownerId), members: top.members, messages: top.messages } : null;
 
-  const terms = deps.terms ?? presidencyTermsIn(year);
-  const longest = presidentsOf(terms)[0];
-  let president: ServerWrapped["president"] = null;
-  if (longest) {
-    const p = presidencyFor(longest.userId, year, terms)!;
-    president = {
-      name: names.member(longest.userId),
-      terms: p.terms,
-      daysInOffice: p.daysInOffice,
-      serverActivityPercent: p.serverActivityPercent,
-      ...electionsIn(year),
-    };
-  }
+  const first = messagesAtPositions(period, [1], scan.days).get(1);
+  const call = voiceReady ? longestVoiceCall(voiceSpansIn(period)) : null;
+  const rising = risingChannel(scan.channels, RISING_CHANNEL_MIN_MESSAGES);
 
   return {
     year,
     voiceReady,
     messages,
-    speakers: Number(totals?.speakers ?? 0),
+    speakers: scan.speakers,
     voiceHours: voiceSeconds === null ? null : Math.round(voiceSeconds / 360) / 10,
-    topEmoji: emojiTotals({ spans, limit: 3 }),
+    topEmoji: emojiTotals({ spans, limit: SERVER_TOP_EMOJI }),
     unusedCustomEmoji: emojiKeys.length - usedCustom,
     topChannels,
     busiestHour,
-    busiestWeekday: day ? WEEKDAYS[day.d]! : null,
+    hourlyMessages: hourly,
+    quietestHour,
+    busiestWeekday: busiestWeekdayIndex === null ? null : WEEKDAYS[busiestWeekdayIndex]!,
     bestPair,
     bestClub,
-    president,
+    ...dayRecords(scan.days),
+    totalEmojiUses: totalEmojiUses(period),
+    emojiOfTheYear: emojiGrowth(elapsed, mid, EMOJI_OF_THE_YEAR_MIN_USES),
+    longestCall: call ? { minutes: Math.round((call.end - call.start) / 60), names: call.userIds.map((id) => names.member(id)) } : null,
+    firstMessage: first ? { name: names.member(first.userId), at: first.ts } : null,
+    risingChannel: rising
+      ? { ...channelNames(rising.channelId, rising.parentId), fromShare: rising.fromShare, toShare: rising.toShare }
+      : null,
   };
 }
+
+/**
+ * Build the server snapshot for a run or a preview: {@link buildServerWrapped}
+ * plus the year's most reacted message, fetched from Discord and stored in full
+ * (`fetchMostReactedMessage` in `message-of-the-year.ts`). A failed fetch is
+ * logged and leaves `mostReactedMessage` null; it never stops the run.
+ *
+ * @param year - The UTC calendar year.
+ * @param deps - As for {@link buildServerWrapped}.
+ * @returns The snapshot, or null when nobody wrote or spoke that year.
+ */
+export async function buildServerSnapshot(year: number, deps: ServerWrappedDeps = {}): Promise<ServerWrapped | null> {
+  const data = buildServerWrapped(year, deps);
+  if (!data) return null;
+  try {
+    data.mostReactedMessage = await fetchMostReactedMessage(year);
+  } catch (err) {
+    console.error("[wrapped] the most reacted message could not be fetched:", err);
+    data.mostReactedMessage = null;
+  }
+  return data;
+}
+
 
 /**
  * The pair with the highest weight that year: replies between them (either

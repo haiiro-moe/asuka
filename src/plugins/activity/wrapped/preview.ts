@@ -43,7 +43,7 @@ import { wrappedDmPayload } from "./dm.ts";
 import { PREVIEW_TTL_SECONDS, getWrappedLink, linkUrl, newToken, upsertWrappedLink } from "./links.ts";
 import { currentUtcYear, isOptedIn } from "./optin.ts";
 import { wrappedRunTiming } from "./run.ts";
-import { buildServerWrapped, serverWrappedDeps, serverWrappedUrl } from "./server.ts";
+import { buildServerSnapshot, serverWrappedDeps, serverWrappedUrl } from "./server.ts";
 import { toggleButtons } from "./signup.ts";
 
 /** Sampled members when none are named. */
@@ -458,7 +458,7 @@ async function processPreview(ctx: BotContext, id: number): Promise<void> {
   }
 
   const deps = await serverWrappedDeps(ctx);
-  state.server = buildServerWrapped(row.year, { ...deps, clubs: shared.clubs, terms: shared.terms, voiceReady: state.voiceReady });
+  state.server = await buildServerSnapshot(row.year, { ...deps, clubs: shared.clubs, scan: shared.scan, voiceReady: state.voiceReady });
   for (const userId of state.sample) state.names[userId] = await displayName(ctx, userId);
   updatePreview(id, {}, state);
 }

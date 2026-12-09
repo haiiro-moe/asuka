@@ -33,6 +33,27 @@ function keys(userId: string, year = 2026): string[] {
   return titlesFor(userId, year).map((t) => t.key).sort();
 }
 
+/** The titles from before December 2026, which these tests cover (titles-groups.test.ts covers the rest). */
+const ORIGINAL = new Set([
+  "night-owl",
+  "earliest-bird",
+  "longest-voice",
+  "fastest-replier",
+  "most-replied-to",
+  "most-messages",
+  "most-voice-hours",
+  "emoji-lord",
+  "club-most-members",
+  "club-most-messages",
+  "club-most-voice",
+  "president",
+]);
+
+/** A member's title keys among {@link ORIGINAL}. */
+function originalKeys(userId: string): string[] {
+  return keys(userId).filter((k) => ORIGINAL.has(k));
+}
+
 test("a sole winner gets the title; a tie shares it", () => {
   // u1: 100 messages at 02:00 UTC; u2: 100 at 12:00 UTC.
   messages("u1", 100, at("2026-03-02T02:00:00Z"));
@@ -70,15 +91,15 @@ test("earliest bird, emoji lord, most replied-to and fastest replier", () => {
   messages("u3", 90, at("2026-04-03T12:00:00Z"));
 
   // All three wrote 100, so most-messages is shared by all three.
-  expect(keys("u1")).toEqual(["earliest-bird", "emoji-lord", "most-messages", "most-replied-to"]);
-  expect(keys("u2")).toEqual(["fastest-replier", "most-messages"]);
-  expect(keys("u3")).toEqual(["most-messages"]);
+  expect(originalKeys("u1")).toEqual(["earliest-bird", "emoji-lord", "most-messages", "most-replied-to"]);
+  expect(originalKeys("u2")).toEqual(["fastest-replier", "most-messages"]);
+  expect(originalKeys("u3")).toEqual(["most-messages"]);
 });
 
 test("voice titles need 10 hours", () => {
   voice("u1", "v1", at("2026-05-01T00:00:00Z"), at("2026-05-01T11:00:00Z"));
   voice("u2", "v1", at("2026-05-02T00:00:00Z"), at("2026-05-02T05:00:00Z"));
-  expect(keys("u1")).toEqual(["longest-voice", "most-voice-hours"]);
+  expect(originalKeys("u1")).toEqual(["longest-voice", "most-voice-hours"]);
   expect(keys("u2")).toEqual([]);
 });
 
