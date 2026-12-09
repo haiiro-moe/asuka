@@ -9,6 +9,7 @@ import { api } from "./api.ts";
 import { useNames } from "./names.tsx";
 import { useMe } from "./me-context.ts";
 import { useAsync } from "./ui.ts";
+import { emojiSrc, parseCustomEmoji } from "./ui/Emoji.tsx";
 import {
   ColourField,
   Empty,
@@ -58,15 +59,16 @@ function slug(name: string, id: number): string {
 }
 
 /**
- * An item's picture: the image URL in a full-colour square frame, or the emoji shown as data inside
- * the same frame (store icons are user content, so they are never dithered).
+ * An item's picture: the image URL in a full-colour square frame, or the emoji (a custom one as its
+ * image) shown inside the same frame (store icons are user content, so they are never dithered).
  */
 function ItemIcon({ item, size = 48 }: { item: any; size?: number }) {
-  return item.iconType === "image" ? (
-    <ImageFrame src={item.icon} alt="" size={size} />
-  ) : (
-    <ImageFrame alt="" size={size} className="text-nav">
-      {item.icon}
+  if (item.iconType === "image") return <ImageFrame src={item.icon} alt="" size={size} />;
+  // A custom emoji given as `<:name:id>` shows its cached image; `:name:` is the fallback.
+  const custom = parseCustomEmoji(String(item.icon ?? ""));
+  return (
+    <ImageFrame alt="" size={size} className="text-nav" src={custom ? emojiSrc(custom.id) : undefined}>
+      {custom ? `:${custom.name ?? "custom"}:` : item.icon}
     </ImageFrame>
   );
 }

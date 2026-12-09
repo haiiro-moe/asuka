@@ -6,25 +6,40 @@
  */
 import { Fragment, useState, type ReactNode } from "react";
 import { useNames } from "./names.tsx";
+import { CUSTOM_EMOJI_TOKEN, Emoji } from "./ui/Emoji.tsx";
 
 const MENTION_RE = /<@!?(\d+)>/g;
 
+/** One `<@id>` mention (group 1) or one custom emoji token `<:name:id>` / `<a:name:id>` (groups 2 to 4). */
+const INLINE_TOKEN_RE = new RegExp(`<@!?(\\d+)>|${CUSTOM_EMOJI_TOKEN}`, "g");
+
+/** A custom emoji token at the start of a string. */
+const EMOJI_TOKEN_STICKY = new RegExp(`^${CUSTOM_EMOJI_TOKEN}`);
+
 type NameResolver = (id: string) => string;
 
-/** Split plain text on <@id> mentions, rendering each resolved name as text on a pine band. */
+/**
+ * Split plain text on `<@id>` mentions and custom emoji tokens. A mention renders as its resolved
+ * name on a pine band; an emoji token (animated ones too, as their first frame) renders as the emoji
+ * image from our own origin, or as `:name:` when the image is unavailable.
+ */
 function renderMentions(text: string, resolve: NameResolver, keyPrefix: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = new RegExp(MENTION_RE);
+  const re = new RegExp(INLINE_TOKEN_RE);
   let last = 0;
   let idx = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    out.push(
-      <span key={`${keyPrefix}-m${idx++}`} className="bg-pine text-text px-[0.5ch]">
-        @{resolve(m[1]!)}
-      </span>,
-    );
+    if (m[1] !== undefined) {
+      out.push(
+        <span key={`${keyPrefix}-m${idx++}`} className="bg-pine text-text px-[0.5ch]">
+          @{resolve(m[1])}
+        </span>,
+      );
+    } else {
+      out.push(<Emoji key={`${keyPrefix}-e${idx++}`} emoji={`custom:${m[4]!}`} name={m[3]!} />);
+    }
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -90,6 +105,16 @@ function parseInline(text: string, resolve: NameResolver, keyPrefix = "i"): Reac
   while (i < text.length) {
     const ch = text[i];
     const two = text.slice(i, i + 2);
+
+    // A custom emoji token is kept whole: its name may hold `_`, which would otherwise open an italic run.
+    if (ch === "<") {
+      const token = EMOJI_TOKEN_STICKY.exec(text.slice(i));
+      if (token) {
+        buffer += token[0];
+        i += token[0].length;
+        continue;
+      }
+    }
 
     if (ch === "`") {
       const end = text.indexOf("`", i + 1);
@@ -243,7 +268,7 @@ function renderBlock(content: string, resolve: NameResolver): ReactNode[] {
  * Render a Components V2 text block's content with Discord-flavoured markdown: headings, `-#` subtext,
  * quotes (4px muted bar), bullet lists, fenced and inline code (on base with a hairline), bold,
  * underline, strike, italic, spoilers (dither veil, click to reveal) and `<@id>` mentions (resolved
- * names on a pine band). Emoji in the content are data and stay as written.
+ * names on a pine band) and custom emoji (`<:name:id>`, `<a:name:id>`) as their images.
  */
 export function DiscordMarkdown({ content }: { content: string }) {
   const mentionIds = [...content.matchAll(new RegExp(MENTION_RE))].map((m) => m[1]!);
