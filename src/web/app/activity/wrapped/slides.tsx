@@ -68,6 +68,7 @@ import {
   type Point,
   type Sample,
   type Sheet,
+  storyHeld,
 } from "./swipe.ts";
 import "./swipe.css";
 
@@ -389,11 +390,11 @@ export function StoryFrame<T extends string>({ label, who, slides, render, cardU
   api.current = { move, sheetFor, fx, refit };
 
   // Autoplay: one step a second, never under reduced motion; holds while the tab is hidden, media
-  // plays, a finger is down or a change runs. Moving on runs the reveal like a medium flick.
+  // plays, an element marked `data-story-hold` is open (the whole-message window), a finger is down or a change runs. Moving on runs the reveal like a medium flick.
   useEffect(() => {
     if (reduced || state.paused) return;
     const t = setInterval(() => {
-      if (document.hidden || mediaIsPlaying(areaRef.current) || pressRef.current || trRef.current.phase !== "idle") return;
+      if (document.hidden || mediaIsPlaying(areaRef.current) || storyHeld(areaRef.current) || pressRef.current || trRef.current.phase !== "idle") return;
       const s = stateRef.current;
       const next = tick(s, count);
       if (next.slide !== s.slide) api.current.move(1);

@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { bayer } from "../../ui/dither.ts";
 import {
   SWIPE,
+  storyHeld,
   WHEEL_IDLE,
   bounceLevels,
   canScroll,
@@ -331,5 +332,19 @@ describe("swipeKey", () => {
     expect(swipeKey("ArrowLeft")).toBe("prev");
     expect(swipeKey(" ")).toBe("toggle");
     expect(swipeKey("a")).toBeNull();
+  });
+});
+
+describe("storyHeld", () => {
+  test("is false without a slide area or without a marked element", () => {
+    expect(storyHeld(null)).toBe(false);
+    expect(storyHeld({ querySelector: () => null })).toBe(false);
+  });
+
+  test("is true while an element marked data-story-hold is on the slide, and asks for that marker", () => {
+    let asked = "";
+    const root = { querySelector: (s: string) => ((asked = s), {}) };
+    expect(storyHeld(root)).toBe(true);
+    expect(asked).toBe("[data-story-hold]");
   });
 });

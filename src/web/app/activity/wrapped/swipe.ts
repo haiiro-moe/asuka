@@ -621,3 +621,20 @@ export function showLevel(el: HTMLElement, sheet: Sheet | null, level: number): 
 export function clearLevel(el: HTMLElement): void {
   for (const p of MASK_PROPS) el.style.removeProperty(p);
 }
+
+/** The part of an element that {@link storyHeld} reads. */
+export interface HoldRoot {
+  /** First descendant matching `selector`, or null. */
+  querySelector(selector: string): unknown;
+}
+
+/**
+ * Whether something on the slide asks autoplay to wait: an element marked `data-story-hold`, such as the
+ * full-size message window. The marker is what an open overlay carries, so a slide change cannot happen
+ * behind it; it goes when the overlay closes and autoplay goes on.
+ *
+ * @param root - The slide area, or null before it is mounted.
+ */
+export function storyHeld(root: HoldRoot | null): boolean {
+  return !!root && root.querySelector("[data-story-hold]") != null;
+}
