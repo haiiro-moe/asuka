@@ -216,12 +216,14 @@ function Media({
   }
   if (item.kind === "video") {
     if (gif && !reduced) {
-      return <video className={cx("mv-video", `mv-${variant}`)} src={src} autoPlay loop muted playsInline aria-label={label || "gif"} data-no-tap="" />;
+      return <video className={cx("mv-video", `mv-${variant}`)} src={src} width={item.width ?? undefined} height={item.height ?? undefined} autoPlay loop muted playsInline aria-label={label || "gif"} data-no-tap="" />;
     }
     return (
       <video
         className={cx("mv-video", `mv-${variant}`)}
         src={src}
+        width={item.width ?? undefined}
+        height={item.height ?? undefined}
         controls
         preload="metadata"
         playsInline

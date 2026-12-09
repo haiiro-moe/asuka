@@ -16,7 +16,7 @@ import type { ServerWrapped, WrappedLinkResponse } from "../../../../plugins/act
 import { ActivityColumns, ActivityRank, type ActivityRankRow } from "../charts.tsx";
 import { formatIsoDate, formatIsoRange, formatUtcDate, formatUtcTime, hourName } from "../format.ts";
 import { Blobs, Emoji, ErrorLine, InkButton, Loading, PromptLine, Saved, Window, cx, useReducedMotion } from "../../ui/index.ts";
-import { MessageView } from "./MessageView.tsx";
+import { MessageSlide } from "./MessageSlide.tsx";
 import {
   SERVER_EMOJI_SHOWN,
   STEP_MS,
@@ -1490,13 +1490,20 @@ export function ServerSlideView({ slide, data: d, preview = false, cardUrl }: Se
       if (!m) return null;
       const who = m.authorName ?? "Someone who has since left";
       const where = m.channelName ? `#${m.channelName}` : "a channel";
+      // Fitted to the slide's box (MessageSlide): the slide never scrolls.
       return (
-        <Slide label="the most reacted message">
-          <Readout value={formatNumber(m.reactions)} unit={m.reactions === 1 ? "reaction" : "reactions"} />
-          <MessageView value={m} />
-          <Nar>
-            {who} wrote it in {where} on {formatUtcDate(m.at)}, and {plural(m.reactions, "member", "members")} reacted.
-          </Nar>
+        <Slide label="the most reacted message" fill>
+          <MessageSlide
+            value={m}
+            header={<Readout value={formatNumber(m.reactions)} unit={m.reactions === 1 ? "reaction" : "reactions"} />}
+            footer={
+              <Nar>
+                {who} wrote it in {where} on {formatUtcDate(m.at)}, and {plural(m.reactions, "member", "members")} reacted.
+              </Nar>
+            }
+            compactCount={plural(m.reactions, "reaction", "reactions")}
+            compactRest={`${m.authorName ?? "someone who has since left"} in ${where} · ${formatUtcDate(m.at)}`}
+          />
         </Slide>
       );
     }

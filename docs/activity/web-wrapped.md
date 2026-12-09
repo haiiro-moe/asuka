@@ -241,7 +241,7 @@ slide is gone; a stored `president` is ignored.
 | `pair` | `bestPair` | the best pair, replies, voice hours when not null |
 | `club` | `bestClub` | the best club, its founder, members and messages |
 | `records` | `hasRecords`: any of `longestCall` (only while `voiceReady`), `firstMessage`, `emojiOfTheYear`, `risingChannel` | who opened the year and when (`sol opened the year on 1 Jan 2026 at 00:03 UTC.`, never what was said); the longest call (`6h 52m`, with who was in it); the emoji of the year (`<Emoji/>`, its uses in the first half then the second); the channel that grew most (its share of messages, `4% to 11%`, from fractions) |
-| `message` | `mostReactedMessage` | the reaction count as the readout, the message in full through `MessageView`, and `mika wrote it in #general on 2 May 2026, and 31 members reacted.` |
+| `message` | `mostReactedMessage` | the reaction count as the readout, the message through `MessageView`, and `mika wrote it in #general on 2 May 2026, and 31 members reacted.` The slide is fitted, never scrolled (`MessageSlide.tsx`): media scale to the room; a tall message folds the readout and that line into `» 31 reactions · mika in #general · 2 May 2026`; one that still does not fit is cut with a dithered edge and `view whole message` opens it full size over the veil ([wrapped-message.md](wrapped-message.md#the-message-slide)) |
 | `outro` | always | the server card (`s/:token/card.png`), that the member's own envelope is in their DMs if they opted in, and `/wrapped me` |
 
 ## Check (NixOS)
