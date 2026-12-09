@@ -155,11 +155,19 @@ true to show:
 | `soulmate` | a soulmate or a most-replied-to member | the soulmate's name; without voice the line drops the shared calls |
 | `club` | `data.club` | the club, members, messages and voice ranks |
 | `president` | `data.presidency` | days in office, votes, messages in office, emoji in office (`<Emoji/>`), the mirror bars (the server per day over the year against during the terms) |
-| `titles`, `titles-2`, ... | `titles.length > 0` | every title as `★ label` with its detail line, four to a slide (`titlesPages`, `titlesShown`); the first also has the count and `You took n titles this year.`, and with more than one slide each says which titles it holds (`titles 5 to 8 of 9`); every one is labelled `titles` |
+| `titles`, `titles-2`, ... | `titles.length > 0` | every title as `★ label` with its detail line, seven to a slide (`TITLES_SHOWN`, `titlesPages`, `titlesShown`); the first also has the count and `You took n titles this year.`, and with more than one slide each says which titles it holds (`titles 8 to 9 of 9`); every one is labelled `titles` |
 | `outro` | always | the card image (`t/:token/card.png`), then `save image` and `copy link` |
 
 Every earned title is explained: there is no `and n more`. The slide ids stay unique (`titlesSlide`,
 `titlesPage`), so the progress bar has one segment per titles slide.
+
+Why seven: the number is measured, not chosen by taste. The slide holds the count readout, up to `TITLES_SHOWN`
+titles (`★ label`, then the detail in the 12px label size, 4px apart) and the narrator line. With every
+detail line wrapping to two lines (the worst case on a phone), the slide stays within its scroll box for
+seven titles at 390x664 (a phone browser with its toolbars), 390x700 and 430x900; eight fit 390x700 with
+no room left and scroll at 664, so seven is the largest count that holds on a small phone. A taller
+screen has room for more, but one count keeps the slides the same everywhere. Titles beyond seven page
+onto the next slide, so every title stays explained.
 
 ### The 24-hour chart
 

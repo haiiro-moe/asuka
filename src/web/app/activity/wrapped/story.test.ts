@@ -425,17 +425,18 @@ describe("classifyTap", () => {
 });
 
 describe("titles slides", () => {
-  test("four titles to a slide", () => {
-    expect(TITLES_SHOWN).toBe(4);
-    expect([0, 1, 4, 5, 8, 9, 40].map((n) => titlesPages(n))).toEqual([0, 1, 1, 2, 2, 3, 10]);
+  test("seven titles to a slide", () => {
+    expect(TITLES_SHOWN).toBe(7);
+    expect([0, 1, 7, 8, 14, 15, 40].map((n) => titlesPages(n))).toEqual([0, 1, 1, 2, 2, 3, 6]);
   });
 
   test("titlesShown gives each slide its own range, covering every title once", () => {
     expect(titlesShown(0)).toEqual({ start: 0, end: 0 });
     expect(titlesShown(3)).toEqual({ start: 0, end: 3 });
-    expect(titlesShown(7, 0)).toEqual({ start: 0, end: 4 });
-    expect(titlesShown(7, 1)).toEqual({ start: 4, end: 7 });
-    expect(titlesShown(7, 2)).toEqual({ start: 7, end: 7 });
+    expect(titlesShown(9, 0)).toEqual({ start: 0, end: 7 });
+    expect(titlesShown(9, 1)).toEqual({ start: 7, end: 9 });
+    expect(titlesShown(9, 2)).toEqual({ start: 9, end: 9 });
+    expect(titlesShown(7, 0)).toEqual({ start: 0, end: 7 });
     const seen: number[] = [];
     for (let p = 0; p < titlesPages(41); p++) {
       const { start, end } = titlesShown(41, p);
@@ -452,12 +453,14 @@ describe("titles slides", () => {
     expect(titlesPage("titlesx")).toBeNull();
   });
 
-  test("personalSlides adds one titles slide per four titles, before the outro", () => {
+  test("personalSlides adds one titles slide per seven titles, before the outro", () => {
     const titles = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `t${i}`, label: `t${i}`, detail: "d" }));
-    expect(personalSlides(fullData({ titles: titles(4) })).filter((s) => titlesPage(s) !== null)).toEqual(["titles"]);
-    const nine = personalSlides(fullData({ titles: titles(9) }));
-    expect(nine.slice(-4)).toEqual(["titles", "titles-2", "titles-3", "outro"]);
-    expect(new Set(nine).size).toBe(nine.length);
+    expect(personalSlides(fullData({ titles: titles(7) })).filter((s) => titlesPage(s) !== null)).toEqual(["titles"]);
+    const fifteen = personalSlides(fullData({ titles: titles(15) }));
+    expect(fifteen.slice(-4)).toEqual(["titles", "titles-2", "titles-3", "outro"]);
+    expect(new Set(fifteen).size).toBe(fifteen.length);
+    const eight = personalSlides(fullData({ titles: titles(8) }));
+    expect(eight.slice(-3)).toEqual(["titles", "titles-2", "outro"]);
   });
 
   test("no titles, no titles slide", () => {

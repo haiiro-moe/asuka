@@ -37,7 +37,7 @@ const res: WrappedLinkResponse = {
       serverActivityPercent: 12,
       topEmojiInOffice: null,
     },
-    titles: Array.from({ length: 7 }, (_, i) => ({ key: `t${i}`, label: `title ${i}`, detail: "1st of 9" })),
+    titles: Array.from({ length: 9 }, (_, i) => ({ key: `t${i}`, label: `title ${i}`, detail: "1st of 9" })),
     voiceReady: true,
   },
   voiceReady: true,
@@ -102,19 +102,19 @@ function serverSlide(slide: string, d: ServerWrapped): string {
   return renderToStaticMarkup(createElement(ServerSlideView, { slide, data: d, preview: false, cardUrl: "/card.png" }));
 }
 
-test("seven titles fill two titles slides, every title with its detail, the count on the first only", () => {
+test("nine titles fill two titles slides (seven, then two), every title with its detail, the count on the first only", () => {
   expect(personalSlides(res.data).filter((s) => s.startsWith("titles"))).toEqual(["titles", "titles-2"]);
   const first = personal("titles");
   const second = personal("titles-2");
-  expect(first.match(/★/g)?.length).toBe(4);
-  expect(second.match(/★/g)?.length).toBe(3);
-  for (let i = 0; i < 7; i++) expect(i < 4 ? first : second).toContain(`★ title ${i}`);
-  expect((first + second).match(/1st of 9/g)?.length).toBe(7);
+  expect(first.match(/★/g)?.length).toBe(7);
+  expect(second.match(/★/g)?.length).toBe(2);
+  for (let i = 0; i < 9; i++) expect(i < 7 ? first : second).toContain(`★ title ${i}`);
+  expect((first + second).match(/1st of 9/g)?.length).toBe(9);
   expect(first).not.toContain("more</p>");
-  expect(first).toContain(">7<");
-  expect(first).toContain("You took 7 titles this year.");
+  expect(first).toContain(">9<");
+  expect(first).toContain("You took 9 titles this year.");
   expect(second).not.toContain("You took");
-  expect(second).toContain("titles 5 to 7 of 7");
+  expect(second).toContain("titles 8 to 9 of 9");
   expect(first).toContain('<p class="cmd">titles</p>');
   expect(second).toContain('<p class="cmd">titles</p>');
 });

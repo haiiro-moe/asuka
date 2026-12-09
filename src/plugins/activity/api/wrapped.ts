@@ -369,8 +369,11 @@ const getCard: ApiRoute = {
   async handle(_req, ctx) {
     const link = peekLinkByToken(ctx.params.token ?? "");
     if (!link) return error(404, "not found");
-    const self = await memberInfo(ctx, link.userId);
-    const png = await renderWrappedCardPng(link.data, self.name ?? "you", self.avatarUrl);
+    const [self, friend] = await Promise.all([
+      memberInfo(ctx, link.userId),
+      link.data.mostRepliedToId ? memberInfo(ctx, link.data.mostRepliedToId) : null,
+    ]);
+    const png = await renderWrappedCardPng(link.data, self.name ?? "you", self.avatarUrl, friend?.name ?? null);
     if (!png) return publicJson(await linkResponse(ctx, link.userId, link.data, link.preview), link.preview);
     return new Response(new Uint8Array(png), {
       headers: { "content-type": "image/png", "cache-control": wrappedCacheControl(link.preview, "card") },

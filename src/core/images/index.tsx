@@ -197,7 +197,7 @@ export function renderAniListCharacterPng(
 }
 
 /**
- * The shareable Wrapped card of one member (their own numbers only).
+ * The shareable Wrapped card of one member: their own numbers and titles, and the display name of the member they replied to most.
  * Returns the PNG, or null on any render failure so the caller can send its fallback.
  *
  * @param data - The member's Wrapped snapshot.
@@ -205,20 +205,29 @@ export function renderAniListCharacterPng(
  * @param avatarUrl - The member's avatar as a PNG or JPEG URL (Discord: `extension: "png"`,
  *   resvg cannot decode webp); fetched with {@link fetchImageDataUri}. Null or left out
  *   draws the placeholder.
+ * @param bestFriendName - Display name of the member they replied to most (`mostRepliedToName` of the
+ *   link response); null or left out leaves the `best friend` row off.
  */
 export async function renderWrappedCardPng(
   data: WrappedData,
   displayName: string,
   avatarUrl: string | null = null,
+  bestFriendName: string | null = null,
 ): Promise<Buffer | null> {
   const avatarDataUri = avatarUrl ? await fetchImageDataUri(avatarUrl) : null;
   const top = data.topEmoji[0];
   const topEmojiDataUri = top ? ((await emojiImages([top.emoji]))[top.emoji] ?? null) : null;
   return tryRenderPng(
-    <WrappedCard data={data} displayName={displayName} avatarDataUri={avatarDataUri} topEmojiDataUri={topEmojiDataUri} />,
+    <WrappedCard
+      data={data}
+      displayName={displayName}
+      avatarDataUri={avatarDataUri}
+      topEmojiDataUri={topEmojiDataUri}
+      bestFriendName={bestFriendName}
+    />,
     {
       width: WRAPPED_CARD_WIDTH,
-      height: wrappedCardHeight(data),
+      height: wrappedCardHeight(data, bestFriendName),
     },
   );
 }

@@ -337,7 +337,7 @@ function CardActions({ cardUrl, cardFile }: { cardUrl: string; cardFile: string 
   };
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
         <InkButton tone="gold" busy={saving} busyLabel="saving" onClick={save}>
           save image
@@ -690,7 +690,8 @@ function StoryCard({ src, alt }: { src: string; alt: string }) {
  * One titles slide: up to {@link TITLES_SHOWN} titles, each as `★ label` with its detail line, so every
  * title the member earned is explained on some slide. The first slide also carries the count of all
  * titles as its readout and the narrator line; later slides say which titles they hold
- * (`titles 5 to 8 of 9`). Every one is labelled `titles`.
+ * (`titles 8 to 9 of 9`). Every one is labelled `titles`. The parts sit in one tight column (gap 4px,
+ * the detail in the 12px label size) so {@link TITLES_SHOWN} titles fit a small phone without scrolling.
  *
  * @param props.titles - All of the member's titles, in the snapshot's order.
  * @param props.page - Which titles slide, 0 for the first.
@@ -702,22 +703,24 @@ function TitlesSlideView({ titles, page }: { titles: WrappedLinkResponse["data"]
   const pages = titlesPages(count);
   return (
     <Slide label="titles">
-      {page === 0 && <Readout value={formatNumber(count)} unit={count === 1 ? "title" : "titles"} />}
-      {pages > 1 && (
-        <p className="text-label text-subtle">
-          {end - start === 1 ? `title ${start + 1}` : `titles ${start + 1} to ${end}`} of {formatNumber(count)}
-        </p>
-      )}
-      <ul className="flex flex-col gap-2">
-        {titles.slice(start, end).map((t) => (
-          <li key={t.key} className="flex flex-col">
-            <span className="c3">★ {t.label}</span>
-            <span className="text-label text-subtle">{t.detail}</span>
-          </li>
-        ))}
-      </ul>
-      {page === 0 && <Nar>You took {count === 1 ? "a title" : `${formatNumber(count)} titles`} this year.</Nar>}
-      {page > 0 && page === pages - 1 && <Nar>That is every title you took.</Nar>}
+      <div className="flex flex-col gap-1">
+        {page === 0 && <Readout value={formatNumber(count)} unit={count === 1 ? "title" : "titles"} />}
+        {pages > 1 && (
+          <p className="text-label text-subtle">
+            {end - start === 1 ? `title ${start + 1}` : `titles ${start + 1} to ${end}`} of {formatNumber(count)}
+          </p>
+        )}
+        <ul className="flex flex-col gap-1">
+          {titles.slice(start, end).map((t) => (
+            <li key={t.key} className="flex flex-col">
+              <span className="c3">★ {t.label}</span>
+              <span className="text-label text-subtle">{t.detail}</span>
+            </li>
+          ))}
+        </ul>
+        {page === 0 && <Nar>You took {count === 1 ? "a title" : `${formatNumber(count)} titles`} this year.</Nar>}
+        {page > 0 && page === pages - 1 && <Nar>That is every title you took.</Nar>}
+      </div>
     </Slide>
   );
 }

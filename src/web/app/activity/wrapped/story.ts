@@ -127,8 +127,13 @@ export function classifyTap(dx: number, dy: number, ms: number, x: number, width
 
 /* ------------------------------------------------------------------------------------------------ */
 
-/** How many titles one titles slide lists; more titles get more titles slides. */
-export const TITLES_SHOWN = 4;
+/**
+ * How many titles one titles slide lists; more titles get more titles slides. Chosen by measurement, not
+ * taste: with the count readout and the narrator line, seven titles whose detail lines all wrap to two
+ * lines fit one slide without scrolling at 390x664 (a phone browser with its toolbars), 390x700 and
+ * 430x900. Eight fit 390x700 with no room left and scroll at 664. See `docs/activity/web-wrapped.md`.
+ */
+export const TITLES_SHOWN = 7;
 
 /**
  * How many titles slides a member's titles need, {@link TITLES_SHOWN} to a slide: 0 for none.

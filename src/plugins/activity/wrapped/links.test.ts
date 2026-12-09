@@ -154,6 +154,17 @@ test("the card route returns a PNG for a known token without counting an open", 
   expect(linkRow("ua")!.opens).toBe(0);
 });
 
+test("the card route names the most-replied-to member as the best friend, only when there is one", async () => {
+  const height = async (data: WrappedData, token: string) => {
+    const res = await callRoute("GET", "/api/activity/wrapped/t/:token/card.png", { token });
+    return Buffer.from(await res.arrayBuffer()).readUInt32BE(20);
+  };
+  const plain = upsertWrappedLink("ub1", 2026, snapshot(3));
+  const withFriend = upsertWrappedLink("ub2", 2026, { ...snapshot(3), mostRepliedToId: "ufriend" });
+  // the fake client knows every user by name, so the friend row adds 18px and an 8px gap.
+  expect((await height(snapshot(3), withFriend)) - (await height(snapshot(3), plain))).toBe(26);
+});
+
 /** Set a link's DM status. */
 function setDm(userId: string, year: number, dmStatus: "pending" | "sent" | "failed" | "skipped") {
   db.update(schema.activityWrappedLinks)
