@@ -117,8 +117,27 @@ satori has no emoji font, and `cleanText` strips emoji from text, so an emoji is
 
 | Card | Emoji | Other |
 |---|---|---|
-| Personal (`renderWrappedCardPng`) | `top emoji` row: the emoji image and `312 uses`; text when it has no image | the `busiest day` row is the member's weekday |
+| Personal (`renderWrappedCardPng`) | `top emoji` row: the emoji image and `312 uses`; text when it has no image | the `busiest day` row is the member's weekday. A `best friend` row (the member they replied to most) and square title tags sit on it, see below. The soulmate is never drawn |
 | Server (`renderWrappedServerCardPng`) | a panel under the stats: the top emoji's image as an 86px title, beside the top five (rank, 18px image, name, uses), with the top emoji's name centred under the title image. No title column without the top emoji's image; no panel without emoji | rows: messages, voices, in voice, busiest hour, busiest weekday, busiest day (date and count, only when the snapshot has `busiestDay`), top channel, best club. The president is never drawn, even on an older snapshot that still carries it |
+
+**The personal card's best friend row.** `renderWrappedCardPng(data, name, avatarUrl, bestFriendName)` takes the
+display name of `mostRepliedToId` (the link response's `mostRepliedToName`; the card route looks it up with
+`memberInfo`). The `best friend` row comes last among the stat rows, in the normal value tone, IBM VGA 16px. The
+name is cleaned like the member's own (emoji and joiners out, spaces collapsed) and cut to 40 cells with an
+ellipsis (`bestFriendLabel`). It is display name only, never an avatar. With no most-replied-to member, an
+unknown name, or a name that is empty once cleaned, the row is left out; an id is never printed. The owner
+approved naming this one other member on the shared card; the soulmate (which also counts mentions and voice)
+stays off it.
+
+**The personal card's title tags.** The member's titles (`data.titles`, in the snapshot's order) are tags in
+a wrapping row between the last rule and the closing line: `★ night owl`, lowercase, in gold, each in a square
+box with a 1px pine hairline and 7px side padding (haiiro has no rounded corners, so these are square chips,
+not pills). The first 8 are shown, then one `+n more` tag in subtle; no titles, no section (no empty gap).
+A label is cleaned and cut to 28 cells. IBM VGA is monospace, so `wrappedTagRows` wraps by arithmetic: a tag is
+`8 x cells + 16` px (cells include the `★ `), tags are 8px apart, a row holds 526px, a tag that does not fit
+starts the next row. The card draws exactly those rows (one flex row each), and `wrappedCardHeight(data,
+bestFriendName)` adds one 12px section gap, 20px per row and 8px between rows, and 26px (18 + 8) for the
+friend row. The tests check the arithmetic and that the PNG height equals the computed height.
 
 `wrappedServerCardHeight(data, titleImage)` takes whether the title image is drawn, so the PNG height is exact.
 The channel post, sign-up message and DMs carry only the banner and the link, so they print neither the top

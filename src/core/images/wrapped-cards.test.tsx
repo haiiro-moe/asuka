@@ -7,7 +7,18 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as emojiAssets from "../emoji-assets.ts";
 import { EMOJI_NAME_MAX, emojiImages, emojiLabel, emojiName, twemojiFileName, unicodeEmojiDataUri, unicodeEmojiName } from "./emoji.ts";
 import { renderWrappedCardPng, renderWrappedServerCardPng } from "./index.tsx";
-import { wrappedCardHeight } from "./components/wrapped-card.tsx";
+import {
+  FRIEND_NAME_MAX,
+  TAGS_MAX,
+  WrappedCard,
+  bestFriendLabel,
+  wrappedCardHeight,
+  wrappedTagLabels,
+  wrappedTagRows,
+  wrappedTagWidth,
+} from "./components/wrapped-card.tsx";
+import { cellWidth } from "./components/anilist-media-card.tsx";
+import { CARD_GEOMETRY } from "./components/profile-card.tsx";
 import { wrappedServerCardHeight } from "./components/wrapped-server-card.tsx";
 import type { ServerWrapped, WrappedData } from "../../plugins/activity/types/wrapped.ts";
 
@@ -198,6 +209,156 @@ describe("personal card", () => {
 
   test("the height does not depend on the emoji", () => {
     expect(wrappedCardHeight(personal([]))).toBe(wrappedCardHeight(personal([{ emoji: "😂", name: null, count: 1 }])));
+  });
+});
+
+/** `n` titles with the given label (or distinct short ones), as in a snapshot. */
+function titlesOf(n: number, label?: string): WrappedData["titles"] {
+  return Array.from({ length: n }, (_, i) => ({ key: `t${i}`, label: label ?? `title ${i}`, detail: "d" }));
+}
+
+/** Every string in a rendered element tree's props and children, flattened (not entering function components). */
+function strings(node: unknown, out: string[] = []): string[] {
+  if (typeof node === "string") out.push(node);
+  else if (Array.isArray(node)) for (const n of node) strings(n, out);
+  else if (node && typeof node === "object") for (const v of Object.values(node)) strings(v, out);
+  return out;
+}
+
+/** Height in px of a PNG, from its IHDR. */
+function pngHeight(png: Buffer): number {
+  return png.readUInt32BE(20);
+}
+
+describe("personal card title tags", () => {
+  test("no titles: no tags, and no section in the height", () => {
+    expect(wrappedTagLabels([])).toEqual([]);
+    expect(wrappedTagRows([])).toEqual([]);
+    expect(wrappedTagRows(undefined)).toEqual([]);
+    expect(wrappedCardHeight({ voiceHours: 1, titles: [] })).toBe(wrappedCardHeight({ voiceHours: 1 }));
+  });
+
+  test("a tag is its text in 8px cells plus 7px padding and the hairline each side", () => {
+    expect(cellWidth("★ night owl")).toBe(11);
+    expect(wrappedTagWidth("★ night owl")).toBe(11 * 8 + 14 + 2);
+  });
+
+  test("one title is one row of one starred, lowercase tag", () => {
+    expect(wrappedTagRows([{ label: "Night Owl" }])).toEqual([["★ night owl"]]);
+    const base = wrappedCardHeight({ voiceHours: 1, titles: [] });
+    // one section gap (12) plus one 20px tag.
+    expect(wrappedCardHeight({ voiceHours: 1, titles: titlesOf(1) })).toBe(base + CARD_GEOMETRY.gap + 20);
+  });
+
+  test("two longest tags fill a row (520 of 526px); a third starts the next row", () => {
+    const longest = "x".repeat(28);
+    expect(wrappedTagWidth(`★ ${longest}`)).toBe(256);
+    expect(256 + 8 + 256).toBeLessThanOrEqual(CARD_GEOMETRY.contentWidth);
+    expect(256 + 8 + 256 + 8 + 256).toBeGreaterThan(CARD_GEOMETRY.contentWidth);
+    expect(wrappedTagRows(titlesOf(2, longest)).map((r) => r.length)).toEqual([2]);
+    expect(wrappedTagRows(titlesOf(3, longest)).map((r) => r.length)).toEqual([2, 1]);
+    const base = wrappedCardHeight({ voiceHours: 1, titles: [] });
+    expect(wrappedCardHeight({ voiceHours: 1, titles: titlesOf(2, longest) })).toBe(base + 12 + 20);
+    // two rows: 2 x 20 + 8 between, plus the section gap.
+    expect(wrappedCardHeight({ voiceHours: 1, titles: titlesOf(3, longest) })).toBe(base + 12 + 48);
+  });
+
+  test("a row never goes past the content width", () => {
+    for (const n of [1, 2, 5, 8, 9, 30]) {
+      for (const row of wrappedTagRows(titlesOf(n, "voice chat connoisseur"))) {
+        const used = row.reduce((s, t) => s + wrappedTagWidth(t), 0) + 8 * (row.length - 1);
+        expect(used).toBeLessThanOrEqual(CARD_GEOMETRY.contentWidth);
+      }
+    }
+  });
+
+  test("eight titles are all tags; more fold into one +n more tag, in order", () => {
+    expect(TAGS_MAX).toBe(8);
+    const eight = wrappedTagLabels(titlesOf(8));
+    expect(eight).toHaveLength(8);
+    expect(eight[0]).toBe("★ title 0");
+    expect(eight.some((t) => t.includes("more"))).toBe(false);
+    const nine = wrappedTagLabels(titlesOf(9));
+    expect(nine).toHaveLength(9);
+    expect(nine.slice(0, 8)).toEqual(eight);
+    expect(nine[8]).toBe("+1 more");
+    expect(wrappedTagLabels(titlesOf(12)).at(-1)).toBe("+4 more");
+  });
+
+  test("a label is cleaned of emoji and cut with an ellipsis; an empty one is skipped", () => {
+    expect(wrappedTagLabels([{ label: "night owl 🦉" }])).toEqual(["★ night owl"]);
+    const cut = wrappedTagLabels([{ label: "x".repeat(40) }])[0]!;
+    expect(cellWidth(cut)).toBe(30);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(wrappedTagLabels([{ label: "🦉" }, { label: "magnet" }])).toEqual(["★ magnet"]);
+  });
+
+  test("the drawn card carries every tag text, no tags for none", () => {
+    const withTags = strings(WrappedCard({ data: { ...personal([]), titles: titlesOf(3) }, displayName: "kex", avatarDataUri: null }));
+    for (const t of ["★ title 0", "★ title 1", "★ title 2"]) expect(withTags).toContain(t);
+    const without = strings(WrappedCard({ data: personal([]), displayName: "kex", avatarDataUri: null }));
+    expect(without.some((s) => s.startsWith("★"))).toBe(false);
+  });
+
+  test("renders a non-empty PNG of the computed height with 0, 3 and 12 titles", async () => {
+    for (const n of [0, 3, 12]) {
+      const data = { ...personal([]), titles: titlesOf(n, "voice chat connoisseur") };
+      const png = await renderWrappedCardPng(data, "kex");
+      expect(isPng(png)).toBe(true);
+      expect(pngHeight(png!)).toBe(wrappedCardHeight(data));
+    }
+  });
+});
+
+describe("personal card best friend row", () => {
+  test("label: cleaned like the member's name; null for no name, an empty one or only emoji", () => {
+    expect(bestFriendLabel("rin")).toBe("rin");
+    expect(bestFriendLabel("  mika ✨  the   cat ")).toBe("mika the cat");
+    expect(bestFriendLabel(null)).toBeNull();
+    expect(bestFriendLabel(undefined)).toBeNull();
+    expect(bestFriendLabel("")).toBeNull();
+    expect(bestFriendLabel("✨")).toBeNull();
+  });
+
+  test("a long name is cut to the column with an ellipsis", () => {
+    const cut = bestFriendLabel("n".repeat(80))!;
+    expect(cellWidth(cut)).toBe(FRIEND_NAME_MAX);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(bestFriendLabel("n".repeat(FRIEND_NAME_MAX))).toBe("n".repeat(FRIEND_NAME_MAX));
+    // wide glyphs count as two cells, so the cut keeps the same pixel width.
+    expect(cellWidth(bestFriendLabel("你".repeat(40))!)).toBeLessThanOrEqual(FRIEND_NAME_MAX);
+  });
+
+  test("the row is drawn with a name and left out without one", () => {
+    const data = personal([]);
+    const yes = strings(WrappedCard({ data, displayName: "kex", avatarDataUri: null, bestFriendName: "rin" }));
+    expect(yes).toContain("best friend");
+    expect(yes).toContain("rin");
+    for (const name of [null, undefined, "", "✨"]) {
+      const no = strings(WrappedCard({ data, displayName: "kex", avatarDataUri: null, bestFriendName: name }));
+      expect(no).not.toContain("best friend");
+    }
+  });
+
+  test("the row adds one stat row (18px and an 8px gap) to the height, only with a name", () => {
+    const data = personal([]);
+    expect(wrappedCardHeight(data, "rin")).toBe(wrappedCardHeight(data) + 18 + 8);
+    expect(wrappedCardHeight(data, null)).toBe(wrappedCardHeight(data));
+    expect(wrappedCardHeight(data, "✨")).toBe(wrappedCardHeight(data));
+    const noVoice = { ...data, voiceHours: null };
+    expect(wrappedCardHeight(noVoice, "rin")).toBe(wrappedCardHeight(noVoice) + 26);
+  });
+
+  test("renders a non-empty PNG of the computed height, alone and with 12 title tags", async () => {
+    const data = personal([]);
+    const alone = await renderWrappedCardPng(data, "kex", null, "rin");
+    expect(isPng(alone)).toBe(true);
+    expect(pngHeight(alone!)).toBe(wrappedCardHeight(data, "rin"));
+    const full = { ...data, titles: titlesOf(12, "voice chat connoisseur") };
+    const png = await renderWrappedCardPng(full, "kex", null, "n".repeat(80));
+    expect(isPng(png)).toBe(true);
+    expect(pngHeight(png!)).toBe(wrappedCardHeight(full, "n".repeat(80)));
+    expect(pngHeight(png!)).toBeGreaterThan(pngHeight(alone!));
   });
 });
 
