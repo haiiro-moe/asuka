@@ -1,6 +1,7 @@
 import type { Plugin } from "../../core/plugin.ts";
 import { activityRoutes } from "./api.ts";
 import { captureListeners, captureSchedules } from "./capture/index.ts";
+import { maintenanceSchedules } from "./maintenance.ts";
 import { wrappedCommands } from "./wrapped/commands.ts";
 import { wrappedListeners } from "./wrapped/listeners.ts";
 
@@ -15,7 +16,7 @@ const plugin: Plugin = {
   name: "activity",
   commands: wrappedCommands,
   listeners: [...captureListeners, ...wrappedListeners],
-  schedules: captureSchedules,
+  schedules: [...captureSchedules, ...maintenanceSchedules],
   api: activityRoutes,
 };
 

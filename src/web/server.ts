@@ -16,6 +16,7 @@ import {
   exchangeCode as exchangeAniListCode,
 } from "../plugins/anilist/oauth.ts";
 import { fetchViewer as fetchAniListViewer } from "../plugins/anilist/api.ts";
+import { startLagMonitor, timeRoute } from "../core/lag.ts";
 import index from "./app/index.html";
 
 function escapeHtml(s: string): string {
@@ -107,6 +108,18 @@ function compile(route: ApiRoute) {
 
 export function startWebServer(pluginRoutes: ApiRoute[], ctx: BotContext) {
   const compiled = [...pluginRoutes, ...dashboardRoutes].map(compile);
+
+  /**
+   * The path to show in a slow-route log line: the route's pattern (`/api/panel/:token`), never the
+   * concrete URL, so one-time tokens and ids do not reach the journal.
+   */
+  function routeLabel(req: Request): string {
+    const pathname = new URL(req.url).pathname;
+    for (const { regex, route } of compiled) {
+      if (route.method === req.method && regex.test(pathname)) return route.path;
+    }
+    return "/api/*";
+  }
 
   /** Match + authorize + dispatch an /api request. */
   async function handleApi(req: Request): Promise<Response> {
@@ -221,18 +234,21 @@ export function startWebServer(pluginRoutes: ApiRoute[], ctx: BotContext) {
           headers: { Location: "/", "Set-Cookie": clearSessionCookie() },
         }),
 
-      "/api/me": async (req) => {
-        const session = readSession(req);
-        if (!session) return Response.json({ error: "unauthorized" }, { status: 401 });
-        const role = await resolveLiveRole(ctx.client, session.userId);
-        if (!role) return Response.json({ error: "unauthorized" }, { status: 401 });
-        return Response.json({ ...session, role });
-      },
+      "/api/me": (req) =>
+        timeRoute(req.method, "/api/me", async () => {
+          const session = readSession(req);
+          if (!session) return Response.json({ error: "unauthorized" }, { status: 401 });
+          const role = await resolveLiveRole(ctx.client, session.userId);
+          if (!role) return Response.json({ error: "unauthorized" }, { status: 401 });
+          return Response.json({ ...session, role });
+        }),
 
-      "/api/*": handleApi,
+      // Timed: requests slower than 500 ms are logged (see core/lag.ts).
+      "/api/*": (req) => timeRoute(req.method, routeLabel(req), () => handleApi(req)),
     },
   });
 
   console.log(`[web] listening on http://localhost:${server.port}`);
+  startLagMonitor();
   return server;
 }
