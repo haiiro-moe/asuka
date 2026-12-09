@@ -472,9 +472,12 @@ open); a real member or server card is `private, max-age=300`. No shared cache k
 `WRAPPED_CARD_HEIGHT`, notch `wrapped: ~/<year>`): gold Jacquard title, the full-colour avatar in a
 hairline frame (fetched with `fetchImageDataUri`; pass a PNG URL), name, level, then the rows messages,
 in voice (only while voice is ready), your hour (the busiest UTC hour), busiest day (the member's weekday)
-and top emoji, and a rose closing line. The top emoji is its image with the use count; a custom emoji
-with no cached image shows `:name:` and the count, a unicode one the count alone. It draws only the
-member's own numbers, never the soulmate and most-replied-to fields, because it is meant to be shared.
+and top emoji, a `best friend` row, the member's titles as square tags (up to eight, then `+n more`), and a rose closing
+line. The top emoji is its image with the use count; a custom emoji with no cached image shows `:name:` and the
+count, a unicode one its Twemoji image (the count alone when there is none). `best friend` is the display name of the
+member they replied to the most (`mostRepliedToId`), cleaned like the member's own name; the owner approved naming
+that one member on the shared card on 2026-12-09, and the row is left out when there is no such member or no known
+name. Nothing else about another member is drawn: not the soulmate and no number about the friend.
 
 `renderWrappedServerCardPng(data)` draws the server card (640 x `wrappedServerCardHeight`, notch
 `wrapped: ~/server/<year>`, title `the house, <year>`): rows for messages, voices, in voice (only while
