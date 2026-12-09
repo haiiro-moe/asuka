@@ -8,12 +8,14 @@
  * where the table has one, so a thread under an excluded channel is hidden too.
  * Buckets are UTC. See docs/activity/queries-admin.md.
  */
-import { and, count, desc, eq, gt, gte, inArray, isNotNull, lt, max, min, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, inArray, isNotNull, lt, min, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { db, schema } from "../../../db/index.ts";
 import { notExcluded } from "../exclusion.ts";
 import { QUIET_DAYS } from "../time.ts";
 import { voiceReady } from "../voice-ready.ts";
+import { before, col, periodScan, visibleChannel } from "./scan.ts";
 import { voicePairs, voiceSpansIn } from "./voice-overlap.ts";
 import type { Period } from "../time.ts";
 import type {
@@ -289,12 +291,17 @@ export function drift(p: Period, voice: boolean = voiceReady(p.to)): DriftRow[] 
     if (ts > (last.get(userId) ?? -Infinity)) last.set(userId, ts);
   };
 
-  for (const r of db
-    .select({ userId: activityMessages.userId, ts: max(activityMessages.ts) })
-    .from(activityMessages)
-    .where(and(lt(activityMessages.ts, p.to), notExcluded(activityMessages.channelId, activityMessages.parentChannelId)))
-    .groupBy(activityMessages.userId)
-    .all())
+  // Each member's latest message before `p.to` outside excluded channels: the
+  // distinct members come from the (user_id, ts) index, and per member a
+  // backwards walk of that index stops at the first visible message, instead of
+  // a grouped read of every row. Members without one come back with null.
+  const m = activityMessages;
+  for (const r of db.all<{ userId: string; ts: number | null }>(sql`
+    select u.user_id as userId,
+      (select ${m.ts} from ${m}
+        where ${m.userId} = u.user_id and ${m.ts} < ${p.to} and ${notExcluded(m.channelId, m.parentChannelId)}
+        order by ${m.ts} desc limit 1) as ts
+    from (select distinct ${m.userId} as user_id from ${m}) as u`))
     keep(r.userId, r.ts);
 
   if (voice) {
@@ -344,28 +351,47 @@ export function drift(p: Period, voice: boolean = voiceReady(p.to)): DriftRow[] 
  * @returns Channels and threads by message count, busiest first, ties by id.
  */
 export function channelHealth(p: Period): ChannelHealthRow[] {
-  const totals = db
+  // Counted per (channel, parent) without the exclusion filter, which is then
+  // applied to the groups, and folded per channel (see scan.ts).
+  const scan = periodScan(activityMessages, activityMessages.ts, p);
+  const visible = visibleChannel();
+  const byChannel = new Map<string, { channelId: string; parentChannelId: string | null; messages: number }>();
+  for (const g of db
     .select({
-      channelId: activityMessages.channelId,
-      // Every row of a thread carries the same parent; max() skips nulls.
-      parentChannelId: max(activityMessages.parentChannelId),
+      channelId: col<string>(activityMessages.channelId),
+      parentChannelId: col<string | null>(activityMessages.parentChannelId),
       messages: count(),
     })
-    .from(activityMessages)
-    .where(and(inPeriod(activityMessages.ts, p), notExcluded(activityMessages.channelId, activityMessages.parentChannelId)))
-    .groupBy(activityMessages.channelId)
-    .all();
+    .from(scan.source)
+    .where(scan.ts)
+    .groupBy(activityMessages.channelId, activityMessages.parentChannelId)
+    .all()) {
+    if (!visible(g.channelId, g.parentChannelId)) continue;
+    const row = byChannel.get(g.channelId) ?? { channelId: g.channelId, parentChannelId: null, messages: 0 };
+    row.messages += g.messages;
+    // Every row of a thread carries the same parent; like SQL's max(), the largest non-null one wins.
+    if (g.parentChannelId != null && (row.parentChannelId == null || g.parentChannelId > row.parentChannelId)) {
+      row.parentChannelId = g.parentChannelId;
+    }
+    byChannel.set(g.channelId, row);
+  }
+  const totals = [...byChannel.values()];
 
+  // Driven from the replies (a table scan for a whole period, else the ts
+  // index), one parent lookup by message id each. For a whole period only the
+  // upper bound can drop a row, and only when some row reaches it.
   const t = alias(activityMessages, "t");
   const r = alias(activityMessages, "r");
+  const upper = (ts: SQLiteColumn) => (scan.ts === undefined ? undefined : before(ts, p.to));
   const answered = db
     .select({ channelId: t.channelId, delay: sql<number>`min(${r.ts} - ${t.ts})` })
     .from(r)
     .innerJoin(t, and(eq(r.replyToMessageId, t.messageId), ne(r.userId, t.userId), gte(r.ts, t.ts)))
     .where(
       and(
-        inPeriod(r.ts, p),
-        inPeriod(t.ts, p),
+        isNotNull(r.replyToMessageId),
+        scan.whole ? upper(r.ts) : inPeriod(r.ts, p),
+        scan.whole ? upper(t.ts) : inPeriod(t.ts, p),
         notExcluded(r.channelId, r.parentChannelId),
         notExcluded(t.channelId, t.parentChannelId),
       ),
@@ -485,14 +511,19 @@ export function clubsAndEvents(p: Period): ClubsAndEvents {
   const perClub = (from: number, to: number): Map<number, number> => {
     const out = new Map<number, number>();
     if (channels.length === 0) return out;
+    // A range reaching back to the first row is one full scan (see scan.ts); the club test comes first.
+    const scan = periodScan(activityMessages, activityMessages.ts, { from, to });
     const rows = db
-      .select({ channelId: activityMessages.channelId, parentChannelId: activityMessages.parentChannelId, n: count() })
-      .from(activityMessages)
+      .select({
+        channelId: col<string>(activityMessages.channelId),
+        parentChannelId: col<string | null>(activityMessages.parentChannelId),
+        n: count(),
+      })
+      .from(scan.source)
       .where(
         and(
-          gte(activityMessages.ts, from),
-          lt(activityMessages.ts, to),
           or(inArray(activityMessages.channelId, channels), inArray(activityMessages.parentChannelId, channels)),
+          scan.ts,
           notExcluded(activityMessages.channelId, activityMessages.parentChannelId),
         ),
       )
@@ -563,16 +594,19 @@ type Edge = { from: string; to: string; weight: number };
 
 /** Reply edges in the period: author to `replyToUserId`, self replies left out. */
 function replyEdges(p: Period, userId?: string): Edge[] {
+  // A whole period is one full scan (see scan.ts). The cheap tests come first,
+  // so the exclusion check only runs on the rows that are replies to others.
+  const scan = periodScan(activityMessages, activityMessages.ts, p);
   return db
-    .select({ from: activityMessages.userId, to: sql<string>`${activityMessages.replyToUserId}`, weight: count() })
-    .from(activityMessages)
+    .select({ from: col<string>(activityMessages.userId), to: col<string>(activityMessages.replyToUserId), weight: count() })
+    .from(scan.source)
     .where(
       and(
         isNotNull(activityMessages.replyToUserId),
         ne(activityMessages.userId, activityMessages.replyToUserId),
-        inPeriod(activityMessages.ts, p),
-        notExcluded(activityMessages.channelId, activityMessages.parentChannelId),
         userId === undefined ? undefined : or(eq(activityMessages.userId, userId), eq(activityMessages.replyToUserId, userId)),
+        scan.ts,
+        notExcluded(activityMessages.channelId, activityMessages.parentChannelId),
       ),
     )
     .groupBy(activityMessages.userId, activityMessages.replyToUserId)

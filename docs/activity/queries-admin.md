@@ -32,7 +32,11 @@ route layer, so the query stays free of discord.js (see "Channel health" below).
 - **Excluded channels are hidden at query time.** Every query on a table with a channel filters
   with `notExcluded(channelId, parentChannelId)` (messages, mentions) or `notExcluded(channelId)`
   (voice, which has no parent). A channel excluded today drops out of the next request, threads
-  under it included, although its rows stay in the log.
+  under it included, although its rows stay in the log. Where a query groups by the channel and
+  parent columns anyway, the excluded groups are dropped after grouping instead, which gives the
+  same rows (see "Reading a period" in `docs/activity/queries-user.md`).
+- **Whole periods are a table scan.** A period that reaches back to the first message (`all`) is
+  read with one plain scan, not a walk of the `ts` index (`queries/scan.ts`, same doc section).
 - **Voice waits for two whole months of data.** Anything derived from voice is withheld until
   `voiceReadiness()` (`voice-ready.ts`) says the voice log holds two whole UTC months. Until then
   it is empty, never zero-filled. Only two admin views read voice: `relations(p, "voice")`
@@ -104,6 +108,11 @@ Voice segments count only once voice is ready (two whole months of voice data). 
 drift uses messages alone: a member whose last message is 40 days old is listed even if they were
 in voice last week, and a member with voice but no messages is not listed.
 
+A member's last message is found without grouping the log: the distinct members come from the
+`(user_id, ts)` index, and for each a backwards walk of that index stops at the first message
+before `p.to` outside excluded channels. This takes milliseconds where a grouped read of every
+row took most of a second.
+
 ### Channel health (`channelHealth`)
 
 One row per channel **or thread** with messages in the period. Threads are channels: each is keyed
@@ -119,8 +128,10 @@ excluded channel is hidden with it (`notExcluded(channelId, parentChannelId)`).
 
 Both the message and its reply must be in the period and in a visible channel; a reply to a
 message from before the period does not answer anything. Message counts are grouped per channel in
-SQL. The delays come from a self-join of each reply onto its target by `message_id` (unique, so
-the join uses its index), grouped per target with `min(reply.ts - target.ts)` and keyed by the
+SQL, per channel and parent without the exclusion filter, which then drops the excluded groups
+before they are summed per channel. The delays come from a self-join of each reply onto its
+target by `message_id` (unique, so the join uses its index), driven from the replies, grouped per
+target with `min(reply.ts - target.ts)` and keyed by the
 target's own channel; only those per-target delays come back, for the median. Busiest first.
 
 The route adds `name` and `parentName` to each row (`NamedChannelHealthRow`), so the page can show
