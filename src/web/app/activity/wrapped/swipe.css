@@ -1,0 +1,8 @@
+/* The swipe's layers in StoryFrame (swipe.ts, docs/activity/web-wrapped.md "Swiping"). haiiro tokens
+   only, square, no transitions: the incoming layer is hidden until the dither mask shows it, and its
+   mask is scaled up from one pixel a cell without smoothing (image-rendering: pixelated). The slide
+   inside sets image-rendering back, so its own images are not pixelated. */
+
+.sw-in { visibility: hidden; background-color: var(--color-surface); image-rendering: pixelated; transition: none; }
+.sw-in > * { image-rendering: auto; }
+.sw-edge { background-color: var(--color-base); }

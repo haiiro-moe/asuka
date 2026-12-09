@@ -1,7 +1,7 @@
 /**
  * The pieces of the Wrapped story pages: the phone-shaped frame ({@link StoryShell}), the player around
- * the slides ({@link StoryFrame}: progress bar, play and pause, tap zones, arrow keys, the dither veil,
- * autoplay, and `save image` / `copy link` on the last slide), and the slides of the personal story
+ * the slides ({@link StoryFrame}: progress bar, play and pause, swiping with the dither reveal, arrow
+ * keys, autoplay, and `save image` / `copy link` on the last slide), and the slides of the personal story
  * ({@link PersonalSlideView}) and the server story ({@link ServerSlideView}).
  *
  * The rules come from `story.ts`; this file only draws. Everything is haiiro markup from the bundle
@@ -11,6 +11,7 @@
  * @module
  */
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { ServerWrapped, WrappedLinkResponse } from "../../../../plugins/activity/types/wrapped.ts";
 import { ActivityColumns, ActivityRank, type ActivityRankRow } from "../charts.tsx";
 import { formatIsoDate, formatIsoRange, formatUtcDate, formatUtcTime, hourName } from "../format.ts";
@@ -19,10 +20,10 @@ import { MessageView } from "./MessageView.tsx";
 import {
   SERVER_EMOJI_SHOWN,
   STEP_MS,
+  VEIL_MS,
   mediaIsPlaying,
   TITLES_SHOWN,
   capitalise,
-  classifyTap,
   emojiLabel,
   emojiName,
   formatNumber,
@@ -30,7 +31,6 @@ import {
   hourColumns,
   hourLabel,
   hourlyOf,
-  keyAction,
   minutesLabel,
   namesLine,
   ordinal,
@@ -42,9 +42,34 @@ import {
   titlesPage,
   titlesPages,
   titlesShown,
-  veilFrame,
   type StoryState,
 } from "./story.ts";
+import {
+  KEY_SCROLL_PX,
+  SWIPE,
+  WHEEL_IDLE,
+  bounceLevels,
+  canScroll,
+  clearLevel,
+  dragAxis,
+  dragLevel,
+  drawSheet,
+  handoff,
+  masksWork,
+  releaseDecision,
+  releaseSpeed,
+  sheetKey,
+  showLevel,
+  snapOrigin,
+  stepInterval,
+  swipeKey,
+  trimSamples,
+  wheelStep,
+  type Point,
+  type Sample,
+  type Sheet,
+} from "./swipe.ts";
+import "./swipe.css";
 
 /* ------------------------------------------------------------------------------------------------ */
 /* The frame                                                                                         */
@@ -115,78 +140,277 @@ export interface StoryFrameProps<T extends string> {
   cardFile: string;
 }
 
+/** The classes both slide layers share: the scroll box of a slide, filling the slide area. */
+const LAYER =
+  "absolute inset-0 overflow-y-auto overscroll-contain [scrollbar-color:var(--color-foam)_var(--color-muted)] [scrollbar-width:thin] -outline-offset-2";
+
+/** How a slide change is drawn: the dither reveal, the quick veil (no CSS masks or canvas), or a cut (reduced motion). */
+type ChangeFx = "mask" | "veil" | "cut";
+
+/** Where a slide change is, kept in a ref (the pointer and timer code reads it between renders). */
+interface Transition {
+  /** `drag` while a finger drives it, `anim` while levels step on a timer or the veil runs. */
+  phase: "idle" | "drag" | "anim";
+  /** The slide being uncovered, or null for the bounce at the first or last slide. */
+  target: number | null;
+  /** The level shown, `0..SWIPE.levels`. */
+  level: number;
+  /** The level the running animation steps toward (`SWIPE.levels` finishes the change). */
+  goal: number;
+  /** The mask sheet (null outside the `mask` effect). */
+  sheet: Sheet | null;
+  /** Where the circle grows from (null: the middle), kept to redraw the sheet after a resize. */
+  origin: Point | null;
+  /** The pending timer. */
+  timer: ReturnType<typeof setTimeout> | undefined;
+  /** The veil fallback: its target and whether the slide has swapped yet. */
+  veil: { target: number; swapped: boolean } | null;
+}
+
+/** A press on the slide area, from pointer down to up. */
+interface Press {
+  id: number;
+  /** Where it went down, in client px. */
+  x0: number;
+  y0: number;
+  /** The last y seen, for the move deltas. */
+  lastY: number;
+  /** Where it went down inside the slide area: the circle's origin. */
+  origin: Point;
+  /** Recent samples, for the release speed. */
+  samples: Sample[];
+  /** Vertical (a swipe), ignored (sideways) or not decided yet. */
+  axis: "pending" | "vertical" | "ignore";
+  /** Transition travel, as in `handoff`: positive toward the next slide. */
+  overflow: number;
+  /** +1, -1, or 0 before any travel. */
+  dir: number;
+}
+
 /**
- * The story player. Autoplay moves one step a second, six steps a slide, and can be paused (and holds while a video or audio file plays, and
- * while the tab is hidden); the progress bar fills in those steps. A tap on the left 35% of the slide
- * goes back and anywhere else goes on, decided by {@link classifyTap} so a scroll or a drag is never
- * read as a tap; the slide itself scrolls when it is taller than its box. Real `previous slide` and
- * `next slide` buttons (hidden until focused) and the left and right arrow keys do the same; Space
- * plays or pauses. A slide change runs the dither veil over three 100 ms frames (sparse, dense, sparse)
- * and swaps the slide on the dense one. Under `prefers-reduced-motion` there is no veil and no autoplay
- * (the play control is not shown). On the last slide the hint row becomes `save image` and `copy link`.
+ * The story player. Autoplay moves one step a second, six steps a slide, and can be paused (and holds
+ * while a video or audio file plays, while the tab is hidden and while a finger is down); the progress
+ * bar fills in those steps. Dragging up goes to the next slide and down to the previous one: the
+ * incoming slide is uncovered through a dithered circle growing from where the finger went down, in
+ * 16 stepped levels that follow the drag (see `swipe.ts`); a release commits by distance or speed, or
+ * springs back. A slide taller than its box scrolls under the drag first, and only the travel past its
+ * edge swipes. Autoplay, the arrow keys (up and left back, down and right on), the wheel and the real
+ * `previous slide` / `next slide` buttons (hidden until focused) run the same reveal from the middle.
+ * At the first and last slide a drag shows a small bounce. Space plays or pauses. Without CSS masks
+ * or a canvas a change runs the quick dither veil instead. Under `prefers-reduced-motion` a change is
+ * a cut and there is no autoplay (the play control is not shown). On the last slide the hint row
+ * becomes `save image` and `copy link`.
  */
 export function StoryFrame<T extends string>({ label, who, slides, render, cardUrl, cardFile }: StoryFrameProps<T>) {
   const count = slides.length;
   const reduced = useReducedMotion();
   const [state, setState] = useState<StoryState>({ slide: 0, step: 0, paused: false });
-  const [shown, setShown] = useState(0);
-  const shownRef = useRef(0);
-  const [frame, setFrame] = useState<0 | 1 | 2 | 3>(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const slideRef = useRef(0);
+  const [incoming, setIncoming] = useState<number | "edge" | null>(null);
+  const [moved, setMoved] = useState(false);
+  const [veil, setVeil] = useState<0 | 1 | 2 | 3>(0);
   const areaRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const downRef = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
+  const inRef = useRef<HTMLDivElement>(null);
+  const edgeRef = useRef<HTMLDivElement>(null);
+  const pressRef = useRef<Press | null>(null);
+  const wheelRef = useRef(WHEEL_IDLE);
+  const fxRef = useRef<ChangeFx | null>(null);
+  const sheetsRef = useRef(new Map<string, Sheet>());
+  const trRef = useRef<Transition>({ phase: "idle", target: null, level: 0, goal: 0, sheet: null, origin: null, timer: undefined, veil: null });
+  const tr = trRef.current;
 
-  // Autoplay: one step a second, never under reduced motion, held while the tab is hidden or media plays.
+  /** The effect a change uses: a cut under reduced motion, else the reveal unless masks failed. */
+  const fx = (): ChangeFx => (reduced ? "cut" : (fxRef.current ??= masksWork() ? "mask" : "veil"));
+
+  /** The sheet for an origin (null for the middle) at the current size, from the cache or drawn now. */
+  const sheetFor = (at: Point | null): Sheet | null => {
+    const el = areaRef.current;
+    if (!el) return null;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    const o = snapOrigin(at, w, h);
+    const key = sheetKey(w, h, o);
+    const cache = sheetsRef.current;
+    let sheet = cache.get(key) ?? null;
+    if (sheet) cache.delete(key);
+    else sheet = drawSheet(w, h, o);
+    if (!sheet) {
+      fxRef.current = "veil";
+      return null;
+    }
+    cache.set(key, sheet);
+    while (cache.size > SWIPE.cached) cache.delete(cache.keys().next().value!);
+    return sheet;
+  };
+
+  /** The layer the transition draws on: the incoming slide, or the plain base layer of a bounce. */
+  const layerEl = () => (tr.target === null ? edgeRef.current : inRef.current);
+
+  /** Shows a level on the incoming layer (only records it outside the `mask` effect). */
+  const show = (level: number) => {
+    tr.level = level;
+    const el = layerEl();
+    if (el && tr.sheet) showLevel(el, tr.sheet, level);
+  };
+
+  /** Makes `target` the shown slide at once (keeping keyboard focus on the slide box). */
+  const cut = (target: number) => {
+    const focused = !!scrollRef.current?.contains(document.activeElement);
+    slideRef.current = target;
+    flushSync(() => {
+      setState((s) => go(s, target, count));
+      setIncoming(null);
+      setMoved(true);
+    });
+    if (focused) scrollRef.current?.focus({ preventScroll: true });
+  };
+
+  /**
+   * Sets up a change toward `dir` (+1 next, -1 previous) with the circle at `at` (null: the middle):
+   * the target, and under the `mask` effect the sheet and the incoming layer. False when the mask
+   * could not be drawn (the effect has then fallen back to the veil).
+   */
+  const prepare = (dir: number, at: Point | null): boolean => {
+    const old = layerEl();
+    if (old) clearLevel(old);
+    const target = slideRef.current + dir;
+    tr.target = target >= 0 && target < count ? target : null;
+    tr.level = 0;
+    tr.sheet = null;
+    tr.origin = at;
+    if (fx() !== "mask") return true;
+    tr.sheet = sheetFor(at);
+    if (!tr.sheet) return false;
+    flushSync(() => setIncoming(tr.target ?? "edge"));
+    return true;
+  };
+
+  /** Ends a change: commits to the target or puts everything back. */
+  const finish = (commit: boolean) => {
+    clearTimeout(tr.timer);
+    tr.phase = "idle";
+    const el = layerEl();
+    const target = tr.target;
+    tr.target = null;
+    tr.level = 0;
+    tr.sheet = null;
+    if (commit && target !== null) cut(target);
+    else flushSync(() => setIncoming(null));
+    if (el) clearLevel(el);
+  };
+
+  /** Steps the level toward `to`, one level per {@link stepInterval}, then calls `then` or finishes. */
+  const animateTo = (to: number, speed: number, then?: () => void) => {
+    clearTimeout(tr.timer);
+    tr.phase = "anim";
+    tr.goal = to;
+    const ms = stepInterval(speed);
+    const step = () => {
+      if (tr.level !== to) show(tr.level + Math.sign(to - tr.level));
+      if (tr.level === to) {
+        if (then) then();
+        else finish(to === SWIPE.levels && tr.target !== null);
+        return;
+      }
+      tr.timer = setTimeout(step, ms);
+    };
+    step();
+  };
+
+  /** The veil fallback: three frames of `VEIL_MS / 3`, the slide swapping on the dense one. */
+  const runVeil = (target: number) => {
+    const frame = VEIL_MS / 3;
+    const v = { target, swapped: false };
+    tr.phase = "anim";
+    tr.veil = v;
+    setVeil(1);
+    tr.timer = setTimeout(() => {
+      setVeil(2);
+      v.swapped = true;
+      cut(target);
+      tr.timer = setTimeout(() => {
+        setVeil(3);
+        tr.timer = setTimeout(() => {
+          setVeil(0);
+          tr.veil = null;
+          tr.phase = "idle";
+        }, frame);
+      }, frame);
+    }, frame);
+  };
+
+  /** Finishes a running change at once (a new press, key or move during one). */
+  const finishNow = () => {
+    if (tr.phase !== "anim") return;
+    clearTimeout(tr.timer);
+    const v = tr.veil;
+    if (v) {
+      tr.veil = null;
+      tr.phase = "idle";
+      setVeil(0);
+      if (!v.swapped) cut(v.target);
+      return;
+    }
+    finish(tr.goal === SWIPE.levels && tr.target !== null);
+  };
+
+  /** Moves one slide without a finger (autoplay, keys, wheel, buttons): the reveal from the middle. */
+  const move = (dir: 1 | -1) => {
+    if (tr.phase === "drag") return;
+    finishNow();
+    const target = slideRef.current + dir;
+    const has = target >= 0 && target < count;
+    const effect = fx();
+    if (effect === "mask" && prepare(dir, null)) {
+      if (has) animateTo(SWIPE.levels, SWIPE.medium);
+      else animateTo(bounceLevels(), SWIPE.medium, () => animateTo(0, SWIPE.bounceBack));
+      return;
+    }
+    tr.target = null;
+    if (!has) return;
+    if (effect === "cut") cut(target);
+    else runVeil(target);
+  };
+
+  /** After a resize mid-change: redraws the sheet for the new size, so the frame still covers the box. */
+  const refit = () => {
+    const el = areaRef.current;
+    const grid = tr.sheet?.layout.grid;
+    if (!el || !grid || (grid.width === el.clientWidth && grid.height === el.clientHeight)) return;
+    tr.sheet = sheetFor(tr.origin);
+    if (tr.sheet) show(tr.level);
+  };
+
+  // The latest closures for the listeners added once (wheel, keys, autoplay, resize).
+  const api = useRef({ move, sheetFor, fx, refit });
+  api.current = { move, sheetFor, fx, refit };
+
+  // Autoplay: one step a second, never under reduced motion; holds while the tab is hidden, media
+  // plays, a finger is down or a change runs. Moving on runs the reveal like a medium flick.
   useEffect(() => {
     if (reduced || state.paused) return;
     const t = setInterval(() => {
-      // Hold while a viewer is playing a video or audio file on the slide (the message slide).
-      if (!document.hidden && !mediaIsPlaying(areaRef.current)) setState((s) => tick(s, count));
+      if (document.hidden || mediaIsPlaying(areaRef.current) || pressRef.current || trRef.current.phase !== "idle") return;
+      const s = stateRef.current;
+      const next = tick(s, count);
+      if (next.slide !== s.slide) api.current.move(1);
+      else setState(next);
     }, STEP_MS);
     return () => clearInterval(t);
   }, [reduced, state.paused, count]);
 
-  // The veil: three stepped frames over 300 ms; the slide swaps on frame 2. Reduced motion cuts at once.
-  useEffect(() => {
-    const target = state.slide;
-    const swap = () => {
-      shownRef.current = target;
-      setShown(target);
-    };
-    if (target === shownRef.current) {
-      setFrame(0);
-      return;
-    }
-    if (reduced) {
-      swap();
-      setFrame(0);
-      return;
-    }
-    const start = performance.now();
-    let raf = 0;
-    const loop = () => {
-      const f = veilFrame(performance.now() - start);
-      if (f === 2 || f === 3 || f === 0) swap();
-      setFrame(f);
-      if (f !== 0) raf = requestAnimationFrame(loop);
-    };
-    loop();
-    return () => cancelAnimationFrame(raf);
-  }, [state.slide, reduced]);
-
-  // A new slide starts at its top.
-  useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [shown]);
-
-  // Arrow keys move, Space plays or pauses. Space on a focused button keeps its own meaning.
+  // Arrow keys move (up and down scroll a tall slide first), Space plays or pauses. Space on a
+  // focused button keeps its own meaning; keys on a field or a media player are theirs.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const action = keyAction(e.key);
+      const action = swipeKey(e.key);
       if (!action) return;
       const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (target?.closest("input, textarea, select, video, audio, [contenteditable='true']")) return;
       if (action === "toggle") {
         if (reduced || target?.closest("button, a")) return;
         e.preventDefault();
@@ -194,41 +418,161 @@ export function StoryFrame<T extends string>({ label, who, slides, render, cardU
         return;
       }
       e.preventDefault();
-      setState((s) => go(s, s.slide + (action === "next" ? 1 : -1), count));
+      const sign = action === "next" ? 1 : -1;
+      const sc = scrollRef.current;
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && sc && canScroll(sc.scrollTop, sc.scrollHeight - sc.clientHeight, sign)) {
+        sc.scrollTop += sign * KEY_SCROLL_PX;
+        return;
+      }
+      api.current.move(sign);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [count, reduced]);
+  }, [reduced]);
 
-  const prev = () => setState((s) => go(s, s.slide - 1, count));
-  const next = () => setState((s) => go(s, s.slide + 1, count));
+  // The wheel scrolls a tall slide natively; otherwise one wheel gesture is one move. Not passive, so
+  // it can stop the page from scrolling instead.
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return; // pinch zoom
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * area.clientHeight : e.deltaY;
+      const sign = Math.sign(dy);
+      if (!sign) return;
+      const sc = scrollRef.current;
+      const scrollable = !!sc && canScroll(sc.scrollTop, sc.scrollHeight - sc.clientHeight, sign);
+      const r = wheelStep(wheelRef.current, dy, e.timeStamp, scrollable);
+      wheelRef.current = r.state;
+      if (r.native) return;
+      e.preventDefault();
+      if (r.move && trRef.current.phase === "idle" && !pressRef.current) api.current.move(r.move);
+    };
+    area.addEventListener("wheel", onWheel, { passive: false });
+    return () => area.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // Draws the middle sheet when the browser is idle, and again (debounced) after a resize, dropping
+  // sheets of other sizes. Swipe sheets are drawn when a drag's direction is decided.
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area || reduced || typeof ResizeObserver === "undefined") return;
+    const sheets = sheetsRef.current;
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    let idle = 0;
+    const warm = () => {
+      const prefix = `${area.clientWidth}x${area.clientHeight}@`;
+      for (const key of [...sheets.keys()]) if (!key.startsWith(prefix)) sheets.delete(key);
+      if (api.current.fx() === "mask") api.current.sheetFor(null);
+    };
+    const ro = new ResizeObserver(() => {
+      api.current.refit();
+      clearTimeout(wait);
+      wait = setTimeout(() => {
+        if (typeof requestIdleCallback === "function") idle = requestIdleCallback(warm, { timeout: 2000 });
+        else warm();
+      }, 150);
+    });
+    ro.observe(area);
+    return () => {
+      ro.disconnect();
+      clearTimeout(wait);
+      if (idle && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+    };
+  }, [reduced]);
+
+  // Stop any timer on unmount.
+  useEffect(() => () => clearTimeout(trRef.current.timer), []);
+
+  const prev = () => move(-1);
+  const next = () => move(1);
   const togglePause = () => setState((s) => ({ ...s, paused: !s.paused }));
-  const last = state.slide === count - 1;
-  const current = slides[shown] ?? slides[0];
+  const cur = Math.min(state.slide, Math.max(0, count - 1));
+  const last = cur === count - 1;
 
-  // Tap versus scroll: remember where a primary press went down, decide on release.
+  // A press: remember it, but only a vertical drag becomes a swipe. Presses on controls are theirs.
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    downRef.current = null;
     if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     const target = e.target instanceof Element ? e.target : null;
     if (target?.closest("button, a, input, textarea, select, video, audio, [role='button'], [data-no-tap]")) return;
     const sc = scrollRef.current;
-    // a press on the scroll bar is not a tap
+    // a press on the scroll bar scrolls
     if (sc && e.clientX - sc.getBoundingClientRect().left >= sc.clientWidth) return;
-    downRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
+    finishNow();
+    if (tr.phase !== "idle") return;
+    const r = e.currentTarget.getBoundingClientRect();
+    pressRef.current = {
+      id: e.pointerId,
+      x0: e.clientX,
+      y0: e.clientY,
+      lastY: e.clientY,
+      origin: { x: e.clientX - r.left, y: e.clientY - r.top },
+      samples: [{ t: e.timeStamp, y: e.clientY }],
+      axis: "pending",
+      overflow: 0,
+      dir: 0,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // capture is a nicety; the drag still works inside the area
+    }
   };
-  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
-    const d = downRef.current;
-    downRef.current = null;
-    const rect = areaRef.current?.getBoundingClientRect();
-    if (!d || d.id !== e.pointerId || !rect) return;
-    const action = classifyTap(e.clientX - d.x, e.clientY - d.y, e.timeStamp - d.t, d.x - rect.left, rect.width);
-    if (action === "prev") prev();
-    else if (action === "next") next();
+
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const p = pressRef.current;
+    if (!p || e.pointerId !== p.id || p.axis === "ignore") return;
+    if (p.axis === "pending") {
+      p.axis = dragAxis(e.clientX - p.x0, e.clientY - p.y0);
+      if (p.axis !== "vertical") return;
+      tr.phase = "drag";
+    }
+    p.samples.push({ t: e.timeStamp, y: e.clientY });
+    trimSamples(p.samples);
+    const delta = p.lastY - e.clientY;
+    p.lastY = e.clientY;
+    const sc = scrollRef.current;
+    const h = handoff(delta, p.overflow, sc?.scrollTop ?? 0, sc ? sc.scrollHeight - sc.clientHeight : 0);
+    if (sc && h.scrollTop !== sc.scrollTop) sc.scrollTop = h.scrollTop;
+    p.overflow = h.overflow;
+    const dir = Math.sign(p.overflow);
+    if (dir === 0) {
+      if (tr.level !== 0) show(0);
+      return;
+    }
+    if (dir !== p.dir) {
+      p.dir = dir;
+      prepare(dir, p.origin);
+    }
+    show(dragLevel(Math.abs(p.overflow), e.currentTarget.clientHeight, tr.target !== null));
   };
-  const onPointerCancel = () => {
-    downRef.current = null;
+
+  const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
+    const p = pressRef.current;
+    if (!p || e.pointerId !== p.id) return;
+    pressRef.current = null;
+    if (p.axis !== "vertical") return;
+    if (p.dir === 0) {
+      finish(false);
+      return;
+    }
+    const speed = releaseSpeed(trimSamples(p.samples), p.dir > 0 ? "next" : "prev");
+    const decision = releaseDecision(tr.level, speed, tr.target !== null, e.type === "pointercancel");
+    const effect = tr.sheet ? "mask" : fx();
+    if (effect === "mask") {
+      if (decision === "commit") animateTo(SWIPE.levels, Math.max(0, speed));
+      else animateTo(0, Math.max(0, -speed));
+      return;
+    }
+    const target = tr.target;
+    finish(false);
+    if (decision !== "commit" || target === null) return;
+    if (effect === "cut") cut(target);
+    else runVeil(target);
   };
+
+  const inc = typeof incoming === "number" && incoming !== cur ? incoming : null;
+  const layers = inc === null ? [cur] : [Math.min(cur, inc), Math.max(cur, inc)];
 
   return (
     <StoryShell label={label} ariaLabel="wrapped story">
@@ -249,27 +593,44 @@ export function StoryFrame<T extends string>({ label, who, slides, render, cardU
         ))}
       </div>
       <p className="sr-only" aria-live="polite">
-        slide {state.slide + 1} of {count}
+        slide {cur + 1} of {count}
       </p>
 
       <div
         ref={areaRef}
-        className="relative min-h-0 flex-1 cursor-pointer"
+        className="relative min-h-0 flex-1 cursor-grab touch-none select-none overflow-hidden"
         onPointerDown={onPointerDown}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerCancel}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
       >
-        <div
-          ref={scrollRef}
-          data-slide-scroll=""
-          tabIndex={0}
-          role="group"
-          aria-label={`slide ${shown + 1} of ${count}`}
-          className="h-full overflow-y-auto overscroll-contain [scrollbar-color:var(--color-foam)_var(--color-muted)] [scrollbar-width:thin] -outline-offset-2"
-        >
-          {current !== undefined && render(current)}
-        </div>
-        {frame !== 0 && <div className={cx("veil pointer-events-none", frame === 2 && "heavy")} aria-hidden="true" />}
+        {/* Keyed by slide, in slide order: the incoming layer becomes the current one without a remount. */}
+        {layers.map((i) =>
+          i === cur ? (
+            <div
+              key={i}
+              ref={scrollRef}
+              data-slide-scroll=""
+              tabIndex={0}
+              role="group"
+              aria-label={`slide ${cur + 1} of ${count}`}
+              className={cx(LAYER, "z-0")}
+            >
+              {slides[i] !== undefined && render(slides[i])}
+            </div>
+          ) : (
+            <div key={i} ref={inRef} aria-hidden="true" inert className={cx(LAYER, "sw-in pointer-events-none z-[1]")}>
+              {slides[i] !== undefined && render(slides[i])}
+            </div>
+          ),
+        )}
+        <div ref={edgeRef} aria-hidden="true" className="sw-in sw-edge pointer-events-none absolute inset-0 z-[1]" />
+        {veil !== 0 && <div className={cx("veil pointer-events-none z-[2]", veil === 2 && "heavy")} aria-hidden="true" />}
+        {cur === 0 && !moved && count > 1 && (
+          <p className="pointer-events-none absolute inset-x-0 bottom-2 z-0 text-center text-label text-subtle" aria-hidden="true">
+            swipe up
+          </p>
+        )}
         <div className="pointer-events-none absolute inset-x-1 bottom-1 z-10 flex justify-between">
           <InkButton tone="text" aria-label="previous slide" className="pointer-events-auto sr-only focus:not-sr-only" onClick={prev}>
             back
@@ -284,7 +645,7 @@ export function StoryFrame<T extends string>({ label, who, slides, render, cardU
         <CardActions cardUrl={cardUrl} cardFile={cardFile} />
       ) : (
         <p className="text-label text-subtle">
-          tap left to go back, right to go on <span className="kbd">←</span> <span className="kbd">→</span>
+          swipe up to go on, down to go back <span className="kbd">↑</span> <span className="kbd">↓</span>
           {!reduced && (
             <>
               {" "}
@@ -747,7 +1108,7 @@ export function PersonalSlideView({ slide, res, cardUrl }: PersonalSlideViewProp
         <Slide label={`wrapped ${d.year}`}>
           <Readout value={String(d.year)} />
           <Big>{res.displayName}</Big>
-          <Nar>This is your year on the server, as the bot saw it. Tap the right side to go on.</Nar>
+          <Nar>This is your year on the server, as the bot saw it. Swipe up to go on.</Nar>
           <PreviewNote preview={res.preview === true} />
         </Slide>
       );
@@ -920,7 +1281,7 @@ export function ServerSlideView({ slide, data: d, preview = false, cardUrl }: Se
         <Slide label={`wrapped ${d.year}`}>
           <Readout value={String(d.year)} />
           <Big>the server</Big>
-          <Nar>This is the server's year, all of it, as the bot saw it. Tap the right side to go on.</Nar>
+          <Nar>This is the server's year, all of it, as the bot saw it. Swipe up to go on.</Nar>
           <PreviewNote preview={preview} />
         </Slide>
       );
