@@ -73,6 +73,13 @@ src/web/app/activity/wrapped/
                          the preview label and intro line, every title explained over the titles
                          slides, the 24-hour chart (with and without counts), the server emoji top
                          five, no president slide, the days, records and message slides
+  swipe.ts               pure: the swipe's settings (SWIPE), the radial dither and mask sheets
+                         (litAt, farCorner, radialDistance, snapOrigin, firstLevels, maskFrame,
+                         sheetLayout, sheetPixels, frameMask, sheetKey), the gesture (dragAxis,
+                         handoff, canScroll, dragLevel, releaseSpeed, releaseDecision, stepInterval,
+                         wheelStep, swipeKey); DOM: drawSheet, masksWork, showLevel, clearLevel
+  swipe.test.ts          bun test for the pure part of swipe.ts
+  swipe.css              the incoming and bounce layers (hidden until masked, pixelated mask)
   MessageView.tsx        the read-only Discord message view (owned by the message-of-the-year work,
                          see wrapped-message.md); the message slide only places it
   WrappedStory.tsx       /wrapped/:token
@@ -91,50 +98,88 @@ From the top of the window down:
    `pause` button.
 2. The progress bar: one `progress_track` per slide. Seen slides are full, later ones empty, the
    current one fills in sixths (`segmentFill`); the last slide's segment is full once reached.
-3. The slide area: the scroll container (`data-slide-scroll`, focusable, a group named `slide n of N`)
-   with the slide in it. A new slide starts scrolled to the top. Two real buttons, `previous slide`
-   and `next slide` (labelled `back` and `next`), sit at its bottom corners, visually hidden until
-   they get keyboard focus, so assistive tech and the keyboard have real controls for both zones.
-4. A hint row (`tap left to go back, right to go on` with the keys), which on the last slide becomes
+3. The slide area: the current slide in its scroll container (`data-slide-scroll`, focusable, a group
+   named `slide n of N`) and, only during a drag or a change, the incoming slide on a second layer
+   above it (see [Swiping](#swiping)). A new slide starts scrolled to the top. Two real buttons,
+   `previous slide` and `next slide` (labelled `back` and `next`), sit at its bottom corners, visually
+   hidden until they get keyboard focus, so assistive tech and the keyboard have real controls. On the
+   first slide, until the first change, a quiet `swipe up` sits at the bottom of the area.
+4. A hint row (`swipe up to go on, down to go back` with the keys), which on the last slide becomes
    `save image` (downloads the card PNG) and `copy link` (copies the page address). This row is
    outside the slide area, so nothing covers those buttons.
 
-### Tap versus scroll
+### Swiping
 
-There is no overlay over the slide. The slide area listens to pointer events and decides on release
-with `classifyTap(dx, dy, ms, x, width)`:
+Dragging up goes to the next slide, dragging down to the previous one, as in a vertical story app.
+The slides never move: the incoming slide is uncovered through a dithered circle that grows from where
+the finger went down, in 16 stepped levels that follow the drag (it steps, it never glides). The
+maths are fishnet's realm transition (4x4 Bayer matrix, the threshold
+`(t * (1 + band) - d) / band > bayer(x, y)`, `d` the distance from the origin over the distance to
+the farthest corner). The pure parts are in `swipe.ts` (tested in `swipe.test.ts`); `StoryFrame`
+drives them.
 
-- a press that moved more than 10px (`TAP_MOVE_PX`), or lasted more than 300 ms (`TAP_MAX_MS`), is a
-  scroll, drag or long press: `none`;
-- otherwise a press that started in the left 35% (`PREV_ZONE`) of the area is `prev`, anywhere else
-  (the 35% line included) `next`;
-- a width that is not a positive number gives `none`.
-
-Only the primary pointer counts (the left mouse button). A press that starts on a button or link, or
-on the scroll bar, is ignored, and `pointercancel` (the browser taking over a touch to scroll) drops
-the press.
-
-| Input | Does |
+| Setting (`SWIPE`) | Value |
 |---|---|
-| tap in the left 35% / left arrow / `previous slide` | previous slide (clamped) |
-| tap anywhere else / right arrow / `next slide` | next slide (clamped) |
-| drag, swipe, wheel | scrolls the slide |
-| Space | play or pause (not when a button or link has focus, so it keeps its own meaning) |
+| dither cell | 8 px |
+| levels | 16 (a sheet has 17 frames, 0 to 16) |
+| edge band | 22% of the distance to the farthest corner |
+| full reveal | a drag of 55% of the slide height |
+| commit by distance | at 33% of that travel |
+| commit by speed | a release of at least 0.45 px/ms in the drag direction with something uncovered |
+| never commit | when pulling back faster than 0.3 px/ms, or on `pointercancel` |
+| remaining steps | `56 - speed * 34` ms each, kept within 14 to 56 ms |
+| bounce | at the first slide going back, or the last going on, at most 14% (2 levels) of a plain base layer, then back |
 
-The key listener is on `window` and removed on unmount; it ignores keys with Ctrl, Alt or Meta and
-keys typed into a field.
+**The gesture.** Pointer events with capture on the slide area (`touch-action: none`). Only the
+primary pointer counts (the left mouse button). A press that starts on a button, link, field, video,
+audio, `[role=button]` or `[data-no-tap]` element, or on the scroll bar, is never a swipe, so a plain
+click on those still works; nothing taps the sides any more. The direction is decided once the press
+moved more than 6 px up or down (`dragAxis`); one still mostly sideways after 12 px is ignored. The
+release speed is measured over the last 110 ms of samples (`trimSamples`, `releaseSpeed`), and
+`releaseDecision` commits or springs back; the remaining levels then step on `setTimeout`
+(`stepInterval`), not `requestAnimationFrame`, so it also runs in headless checks. A new press during
+a change finishes it at once.
 
-**Autoplay**: `tick` once a second (`STEP_MS`); after `STEPS_PER_SLIDE` (6) steps the story moves on. It holds while a video or audio file with controls is playing on the slide (`mediaIsPlaying`, checked on every step, so a slide change or a pause lets it go on); a looping clip without controls never holds it.
-It stops on the last slide, does nothing while paused and holds while the tab is hidden. Moving by
-hand keeps the pause as it was.
+**Tall slides.** A slide taller than its box (the message slide with media) scrolls under the drag
+first: `handoff` gives each move to the slide's scroll offset, set by hand since the area has
+`touch-action: none`, and only the travel left over at its top or bottom edge drives the reveal. A
+drag that starts at the edge in its direction swipes at once; pulling back closes the reveal first and
+then scrolls. There is no momentum scrolling after a release.
 
-**The veil**: on a slide change the bundle's `.veil` runs over three 100 ms frames (`veilFrame`):
-frame 1 `.veil` (sparse), frame 2 `.veil.heavy` (dense; the slide swaps here), frame 3 `.veil`, then
-nothing. Stepped with `requestAnimationFrame`, never eased. The veil takes no pointer events.
+**Without a finger** (autoplay, the arrow keys, the wheel, the hidden buttons) the circle grows from
+the middle of the slide area at the speed of a medium flick (0.8 px/ms, about 29 ms a level). The up
+and left arrows go back, down and right go on; up and down scroll a tall slide by 48 px first
+(`swipeKey`, `KEY_SCROLL_PX`). The wheel scrolls a slide that can still scroll that way; otherwise one
+wheel gesture (events less than 450 ms apart) moves one slide (`wheelStep`), and a gesture that
+scrolled never runs on into a change. At the ends the keys and the wheel show the bounce.
 
-**Reduced motion** (`prefers-reduced-motion: reduce`): no veil (the slide cuts), no autoplay, and the
-play / pause button and the Space hint are not shown. Tapping, the buttons and the arrow keys still
-work.
+**The mask.** One sprite sheet per box size and origin: frame `k` shows the cells lit at level `k`
+(opaque is the incoming slide), drawn one pixel per cell on one canvas and turned into a PNG data URL,
+then applied with `mask-image`, `mask-size` and `mask-position` (and the `-webkit-` forms), scaled up
+with `image-rendering: pixelated` so the cells stay square (`swipe.css`; the slide inside sets it back
+for its own images). A sheet is drawn when a drag's direction is decided (one pass over the cells,
+`firstLevels`, then one `putImageData` and one `toDataURL`); the middle sheet is drawn when the
+browser is idle after mount and again after a resize (debounced 150 ms), and a resize during a change
+redraws the sheet at once. The last four sheets are cached by size and origin snapped to the cell
+grid (`snapOrigin`, `sheetKey`). A 430x900 box is a 216x565 px sheet, about 17 kB as a data URL; it
+draws in about 4 to 7 ms warm on the development laptop.
+
+**Fallbacks.** Without CSS masks or a canvas (or when drawing throws) a change runs the bundle's
+`.veil` over three 100 ms frames instead (sparse, `.veil.heavy` with the slide swapping, sparse), with
+the same gesture rules. Under reduced motion a change is a cut.
+
+**Autoplay**: `tick` once a second (`STEP_MS`); after `STEPS_PER_SLIDE` (6) steps the story moves on,
+with the reveal from the middle. It holds while a video or audio file with controls is playing on the
+slide (`mediaIsPlaying`, checked on every step, so a slide change or a pause lets it go on); a looping
+clip without controls never holds it. It also holds while a finger is down or a change runs, stops on
+the last slide, does nothing while paused and holds while the tab is hidden. Moving by hand keeps the
+pause as it was. Space plays or pauses (not when a button or link has focus, so it keeps its own
+meaning). The key listener is on `window` and removed on unmount; it ignores keys with Ctrl, Alt or
+Meta and keys typed into a field or a media player.
+
+**Reduced motion** (`prefers-reduced-motion: reduce`): no reveal and no veil (the slide cuts), no
+autoplay, and the play / pause button and the Space hint are not shown. Swiping, the buttons, the
+wheel and the arrow keys still move.
 
 `save image` and the outro's image both fetch the card route. When the card cannot be drawn the route
 answers JSON, not an image: `save image` then says `The card would not draw. You try again later.`
