@@ -56,6 +56,8 @@ journalctl -u asuka-update -e              # what happened
 cat /var/lib/asuka/auto-update/history.log # every update that landed
 ```
 
+The script may also be run by hand from a root shell (`sudo scripts/auto-update.sh`). It picks the bun that the `asuka` user can run: `ASUKA_BUN` if set, else the first `bun` on `PATH` that the user can execute (a bun under `/root/.bun` is skipped, since that directory is closed to other users), else `/usr/local/bin/bun`. Older copies of the script took the first `bun` on `PATH` as it was, so a by-hand run from a root shell failed with `Permission denied`, rolled back and left a `bad-<sha>` marker; delete that marker, or push a newer commit, to let the update go ahead.
+
 ## Security
 
 - **Whoever can push to the followed branch can run code on the server**, as the bot user, within a minute or so of the next check. Protect the branch on GitHub (required reviews, no force pushes).

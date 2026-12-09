@@ -50,8 +50,22 @@ SERVICE="${ASUKA_SERVICE:-asuka}"
 SERVICE_USER="${ASUKA_USER:-asuka}"
 DATA_DIR="${ASUKA_DATA_DIR:-/var/lib/asuka}"
 STATE_DIR="${ASUKA_STATE_DIR:-${DATA_DIR}/auto-update}"
-BUN_BIN="${ASUKA_BUN:-$(command -v bun || echo /usr/local/bin/bun)}"
 RUN_AS="${ASUKA_RUN_AS:-runuser}"
+
+# The bun the app user runs `bun install` with. ASUKA_BUN wins; otherwise the first bun on PATH that the app
+# user can execute, then /usr/local/bin/bun. A bun under the invoking user's home (a root shell with ~/.bun first
+# on PATH) is skipped, because the app user cannot run it and the update would fail and roll back.
+pick_bun() {
+  local c
+  for c in "${ASUKA_BUN:-}" "$(command -v bun || true)" /usr/local/bin/bun; do
+    [[ -n "$c" && -x "$c" ]] || continue
+    if [[ "$RUN_AS" != "runuser" ]] || runuser -u "$SERVICE_USER" -- test -x "$c" 2>/dev/null; then
+      printf %s "$c"; return 0
+    fi
+  done
+  printf %s /usr/local/bin/bun
+}
+BUN_BIN="$(pick_bun)"
 REMOTE="${AUTO_UPDATE_REMOTE:-origin}"
 BRANCH="${AUTO_UPDATE_BRANCH:-main}"
 HEALTH_WAIT="${AUTO_UPDATE_HEALTH_WAIT:-30}"
