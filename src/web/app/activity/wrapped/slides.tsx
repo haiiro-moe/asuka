@@ -209,7 +209,7 @@ export function StoryFrame<T extends string>({ label, who, slides, render, cardU
     downRef.current = null;
     if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     const target = e.target instanceof Element ? e.target : null;
-    if (target?.closest("button, a, input, textarea, select")) return;
+    if (target?.closest("button, a, input, textarea, select, video, audio, [role='button'], [data-no-tap]")) return;
     const sc = scrollRef.current;
     // a press on the scroll bar is not a tap
     if (sc && e.clientX - sc.getBoundingClientRect().left >= sc.clientWidth) return;
