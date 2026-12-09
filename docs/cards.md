@@ -97,6 +97,33 @@ Names in notch labels are lowercased, dashed and clipped to 24 characters. Long 
 A sabotaged election card gets a love frame and a boxed `SABOTAGED` stamp. AniList score tones (`anilist-theme.ts`):
 75+ foam, 50-74 gold, below 50 love. Dates print as `4 Nov 2026`. Titles are drawn lowercase.
 
+## Emoji on cards
+
+satori has no emoji font, and `cleanText` strips emoji from text, so an emoji is drawn as an **image** or as
+**text**. `src/core/images/emoji.ts` holds the helpers. The render functions `await` the images first
+(`emojiImages(keys)`), so the card components stay synchronous and take plain data URIs.
+
+- **Custom emoji** (`custom:<id>`): `emojiPngDataUri` from `src/core/emoji-assets.ts` gives a PNG data URI,
+  or null when there is none. A throw is treated as null.
+- **Unicode emoji**: no image set (Twemoji, Noto, ...) is bundled, and cards never fetch one at render time.
+  `unicodeEmojiDataUri` is the seam and returns null for now, so a unicode emoji shows as its codepoints
+  (`u+1f602`, `emojiLabel`). Adding a set needs an owner decision on which one and its licence.
+- **Fallback text**: `:name:` for a custom emoji, the codepoints for a unicode one, and on the personal card
+  just the use count for a unicode emoji.
+- Sizes: an inline emoji is an 18px image (one text line) with no frame; the big panel title is an 86px
+  `ImageFrame` (hairline, like every content image). Images scale smoothly, so the type rules above do not apply.
+
+### Wrapped cards
+
+| Card | Emoji | Other |
+|---|---|---|
+| Personal (`renderWrappedCardPng`) | `top emoji` row: the emoji image and `312 uses`; text when it has no image | the `busiest day` row is the member's weekday |
+| Server (`renderWrappedServerCardPng`) | a panel under the stats: the top emoji's image as an 86px title, beside the top five (rank, 18px image, label, uses). No title box without the top emoji's image; no panel without emoji | rows: messages, voices, in voice, busiest hour, busiest weekday, busiest day (date and count, only when the snapshot has `busiestDay`), top channel, best club. The president is never drawn, even on an older snapshot that still carries it |
+
+`wrappedServerCardHeight(data, titleImage)` takes whether the title image is drawn, so the PNG height is exact.
+The channel post, sign-up message and DMs carry only the banner and the link, so they print neither the top
+emoji nor the president.
+
 ## Add a card
 
 1. Create `src/core/images/components/my-card.tsx` exporting the props type, `MY_CARD_WIDTH`, a height
@@ -112,7 +139,7 @@ A sabotaged election card gets a love frame and a boxed `SABOTAGED` stamp. AniLi
 
 ## Smoke-render a card
 
-There are no unit tests, so render to a file and look at it. From the repo root:
+Most cards have no unit tests (the Wrapped cards do: `src/core/images/wrapped-cards.test.tsx`), so render to a file and look at it. From the repo root:
 
 ```tsx
 // scratch/smoke.tsx

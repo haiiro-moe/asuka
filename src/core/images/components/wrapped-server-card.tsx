@@ -1,32 +1,85 @@
 import type { ServerWrapped } from "../../../plugins/activity/types/wrapped.ts";
-import { CardFrame, KeyValue, Rule, StillBackdrop, Text, Title, cleanText } from "./haiiro/index.ts";
+import { CardFrame, ImageFrame, KeyValue, RankMark, Rule, StillBackdrop, Text, Title, cleanText } from "./haiiro/index.ts";
 import { CARD_GEOMETRY, PROFILE_WIDTH, framedCardHeight } from "./profile-card.tsx";
+import { emojiLabel } from "../emoji.ts";
 
 /** Width in px of the server Wrapped card. */
 export const WRAPPED_SERVER_CARD_WIDTH = PROFILE_WIDTH;
 
 /** Height of the Jacquard title line, in px. */
 const TITLE_HEIGHT = 48;
-/** Stat rows on the card when voice is shown; one fewer without it. */
-const STAT_ROWS = 8;
+/** Stat rows that are always there: messages, voices, busiest hour, busiest day or weekday, top channel, best club. */
+const BASE_ROWS = 6;
 /** Gap between two stat rows, in px. */
 const STAT_GAP = 8;
+/** Most emoji the panel lists. */
+export const EMOJI_PANEL_ROWS = 5;
+/** Gap between two emoji rows, in px. */
+const EMOJI_GAP = 4;
+/** Outer side in px of the top emoji's image, the panel title (a Jacquard 86 title is as tall). */
+const EMOJI_TITLE = 86;
+/** Gap in px between the title image and the list. */
+const EMOJI_PANEL_GAP = 16;
+/** Side in px of the small emoji image in each list row: one text line. */
+const EMOJI_ROW_IMAGE = 18;
+
+/** One emoji of the panel, as `ServerWrapped.topEmoji` stores it. */
+type PanelEmoji = ServerWrapped["topEmoji"][number];
 
 /**
- * Height in px of the server Wrapped card: title, rule, the stat rows (eight, or seven
- * without a voice figure), rule and the closing line, inside the frame.
+ * Number of rows in the emoji list: the snapshot's emoji, at most {@link EMOJI_PANEL_ROWS}.
  *
- * @param data - The snapshot; `voiceHours` null drops the voice row.
+ * @param data - The snapshot.
  */
-export function wrappedServerCardHeight(data: Pick<ServerWrapped, "voiceHours">): number {
-  const rows = data.voiceHours === null ? STAT_ROWS - 1 : STAT_ROWS;
-  return framedCardHeight(TITLE_HEIGHT + 1 + (rows * CARD_GEOMETRY.line + (rows - 1) * STAT_GAP) + 1 + CARD_GEOMETRY.line + 4 * CARD_GEOMETRY.gap);
+function emojiRows(data: Pick<ServerWrapped, "topEmoji">): number {
+  return Math.min(EMOJI_PANEL_ROWS, data.topEmoji.length);
+}
+
+/**
+ * Height in px of the emoji panel: the list, or the title image when that is taller.
+ * 0 when there is no emoji (the panel and its rule are left out).
+ *
+ * @param data - The snapshot.
+ * @param titleImage - Whether the top emoji has an image to show as the panel title.
+ */
+function emojiPanelHeight(data: Pick<ServerWrapped, "topEmoji">, titleImage: boolean): number {
+  const rows = emojiRows(data);
+  if (rows === 0) return 0;
+  const list = rows * CARD_GEOMETRY.line + (rows - 1) * EMOJI_GAP;
+  return titleImage ? Math.max(list, EMOJI_TITLE) : list;
+}
+
+/**
+ * Height in px of the server Wrapped card: title, rule, the stat rows (six, plus voice
+ * and the busiest-day date when the snapshot has them), the emoji panel when there is
+ * an emoji, rule and the closing line, inside the frame.
+ *
+ * @param data - The snapshot; `voiceHours` null drops the voice row, `busiestDay` adds a
+ *   date row, `topEmoji` adds the panel.
+ * @param titleImage - Whether the top emoji's image is drawn as the panel title (default false).
+ */
+export function wrappedServerCardHeight(
+  data: Pick<ServerWrapped, "voiceHours" | "busiestDay" | "topEmoji">,
+  titleImage = false,
+): number {
+  const rows = BASE_ROWS + (data.voiceHours === null ? 0 : 1) + (data.busiestDay ? 1 : 0);
+  const panel = emojiPanelHeight(data, titleImage);
+  const stats = rows * CARD_GEOMETRY.line + (rows - 1) * STAT_GAP;
+  // Sections: title, rule, stats, [rule, panel,] rule, closing line.
+  const sections = panel > 0 ? 7 : 5;
+  const content = TITLE_HEIGHT + 1 + stats + (panel > 0 ? 1 + panel : 0) + 1 + CARD_GEOMETRY.line + (sections - 1) * CARD_GEOMETRY.gap;
+  return framedCardHeight(content);
 }
 
 /** Props for {@link WrappedServerCard}. */
 export interface WrappedServerCardProps {
   /** The server's snapshot. */
   data: ServerWrapped;
+  /**
+   * Emoji images as PNG data URIs by emoji key (from `emojiImages`). An emoji with no entry
+   * is drawn as text. Left out means no images.
+   */
+  emojiImages?: Record<string, string>;
 }
 
 /** A whole number with thousands separators, e.g. `12,480`. */
@@ -40,17 +93,82 @@ function short(text: string, max = 28): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+/** Month names for {@link dayText}. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A `YYYY-MM-DD` day and its message count as `7 Mar 2026, 1,204 messages`.
+ *
+ * @param day - The busiest day of the snapshot.
+ */
+function dayText(day: { date: string; messages: number }): string {
+  const [y, m, d] = day.date.split("-").map(Number);
+  const month = MONTHS[(m ?? 0) - 1];
+  const when = month && y && d ? `${d} ${month} ${y}` : day.date;
+  return `${when}, ${num(day.messages)} message${day.messages === 1 ? "" : "s"}`;
+}
+
+/** One list row of the emoji panel: rank, small image slot, label and uses. */
+function EmojiRow(props: { rank: number; emoji: PanelEmoji; image: string | undefined }) {
+  const { emoji, image } = props;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, height: CARD_GEOMETRY.line }}>
+      <RankMark rank={props.rank} width={16} />
+      <div style={{ display: "flex", width: EMOJI_ROW_IMAGE, height: EMOJI_ROW_IMAGE, flexShrink: 0 }}>
+        {image ? <img src={image} width={EMOJI_ROW_IMAGE} height={EMOJI_ROW_IMAGE} style={{ width: EMOJI_ROW_IMAGE, height: EMOJI_ROW_IMAGE }} /> : null}
+      </div>
+      <div style={{ display: "flex", flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+        <Text truncate>{short(emojiLabel(emoji), 24)}</Text>
+      </div>
+      <Text tone="foam">{`${num(emoji.count)} use${emoji.count === 1 ? "" : "s"}`}</Text>
+    </div>
+  );
+}
+
+/**
+ * The emoji panel: the top emoji's image as a big title (86px, in a hairline frame) beside
+ * a list of the top five with their small images and use counts. Without the top emoji's
+ * image there is no title box and the list takes the full width.
+ */
+function EmojiPanel(props: { data: ServerWrapped; images: Record<string, string> }) {
+  const list = props.data.topEmoji.slice(0, EMOJI_PANEL_ROWS);
+  if (list.length === 0) return null;
+  const titleImage = props.images[list[0]!.emoji];
+  return (
+    <div style={{ display: "flex", gap: EMOJI_PANEL_GAP, alignItems: "center" }}>
+      {titleImage ? <ImageFrame src={titleImage} size={EMOJI_TITLE} /> : null}
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: EMOJI_GAP,
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: 0,
+          minWidth: 0,
+        }}
+      >
+        {list.map((emoji, i) => (
+          <EmojiRow key={emoji.emoji} rank={i + 1} emoji={emoji} image={props.images[emoji.emoji]} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
  * The shareable server Wrapped card in haiiro, labelled `wrapped: ~/server/<year>`:
- * a gold Jacquard title, eight stat rows (messages, speakers, voice hours, busiest
- * UTC hour and weekday, top channel, best club, president) and a rose narrator
- * line. Only the public roles are named (the best club and the president); the
- * best pair is never drawn.
+ * a gold Jacquard title, the stat rows (messages, speakers, voice hours, busiest UTC
+ * hour, busiest weekday and, when the snapshot has it, the busiest day with its date,
+ * top channel, best club), the emoji panel (top five, the top emoji's image as its
+ * title) and a rose narrator line. Only the best club is named; the best pair is never
+ * drawn, and neither is the president any more.
  *
  * @param props - {@link WrappedServerCardProps}
  */
 export function WrappedServerCard(props: WrappedServerCardProps) {
   const { data } = props;
+  const images = props.emojiImages ?? {};
   const hour = data.busiestHour === null ? "none" : `${String(data.busiestHour).padStart(2, "0")}:00 utc`;
   const channel = data.topChannels[0];
   const channelName = channel
@@ -58,10 +176,12 @@ export function WrappedServerCard(props: WrappedServerCardProps) {
       ? short(`${channel.name ?? "a thread"} in #${channel.parentName}`)
       : short(`#${channel.name ?? "a channel"}`)
     : "none";
+  const top = data.topEmoji[0];
+  const titleImage = top ? top.emoji in images : false;
   return (
     <StillBackdrop
       width={WRAPPED_SERVER_CARD_WIDTH}
-      height={wrappedServerCardHeight(data)}
+      height={wrappedServerCardHeight(data, titleImage)}
       padding={CARD_GEOMETRY.backdropPad}
       seed={3026 + (data.year % 7)}
     >
@@ -75,11 +195,13 @@ export function WrappedServerCard(props: WrappedServerCardProps) {
           <KeyValue label="voices" value={`${num(data.speakers)} spoke`} tone="foam" />
           {data.voiceHours === null ? null : <KeyValue label="in voice" value={`${data.voiceHours} h`} tone="foam" />}
           <KeyValue label="busiest hour" value={hour} />
-          <KeyValue label="busiest day" value={data.busiestWeekday ?? "none"} />
+          <KeyValue label={data.busiestDay ? "busiest weekday" : "busiest day"} value={data.busiestWeekday ?? "none"} />
+          {data.busiestDay ? <KeyValue label="busiest day" value={dayText(data.busiestDay)} tone="gold" /> : null}
           <KeyValue label="top channel" value={channelName} />
           <KeyValue label="best club" value={data.bestClub ? short(data.bestClub.name) : "none"} />
-          <KeyValue label="president" value={data.president?.name ? short(data.president.name) : "none"} tone="gold" />
         </div>
+        {data.topEmoji.length > 0 ? <Rule gap={0} /> : null}
+        <EmojiPanel data={data} images={images} />
         <Rule gap={0} />
         <Text tone="rose">{`that was the year. see you in ${data.year + 1}.`}</Text>
       </CardFrame>
