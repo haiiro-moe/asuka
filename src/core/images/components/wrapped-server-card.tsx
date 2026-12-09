@@ -1,7 +1,7 @@
 import type { ServerWrapped } from "../../../plugins/activity/types/wrapped.ts";
 import { CardFrame, ImageFrame, KeyValue, RankMark, Rule, StillBackdrop, Text, Title, cleanText } from "./haiiro/index.ts";
 import { CARD_GEOMETRY, PROFILE_WIDTH, framedCardHeight } from "./profile-card.tsx";
-import { emojiLabel } from "../emoji.ts";
+import { emojiName } from "../emoji.ts";
 
 /** Width in px of the server Wrapped card. */
 export const WRAPPED_SERVER_CARD_WIDTH = PROFILE_WIDTH;
@@ -18,7 +18,11 @@ export const EMOJI_PANEL_ROWS = 5;
 const EMOJI_GAP = 4;
 /** Outer side in px of the top emoji's image, the panel title (a Jacquard 86 title is as tall). */
 const EMOJI_TITLE = 86;
-/** Gap in px between the title image and the list. */
+/** Gap in px between the title image and its name below it. */
+const EMOJI_NAME_GAP = 4;
+/** Width in px of one IBM VGA 16px cell, the unit the name's column is measured in. */
+const CELL = 8;
+/** Gap in px between the title column and the list. */
 const EMOJI_PANEL_GAP = 16;
 /** Side in px of the small emoji image in each list row: one text line. */
 const EMOJI_ROW_IMAGE = 18;
@@ -36,8 +40,28 @@ function emojiRows(data: Pick<ServerWrapped, "topEmoji">): number {
 }
 
 /**
- * Height in px of the emoji panel: the list, or the title image when that is taller.
- * 0 when there is no emoji (the panel and its rule are left out).
+ * The name printed under the top emoji's title image, or null when the top emoji has none
+ * (a unicode emoji the name data does not know) or there is no emoji.
+ *
+ * @param data - The snapshot.
+ */
+function titleName(data: Pick<ServerWrapped, "topEmoji">): string | null {
+  const top = data.topEmoji[0];
+  return top ? emojiName(top) : null;
+}
+
+/**
+ * Height in px of the title column: the 86px image, plus the name line under it when it has a name.
+ *
+ * @param name - The name under the image, or null.
+ */
+function titleColumnHeight(name: string | null): number {
+  return EMOJI_TITLE + (name ? EMOJI_NAME_GAP + CARD_GEOMETRY.line : 0);
+}
+
+/**
+ * Height in px of the emoji panel: the list, or the title column (image and name line) when
+ * that is taller. 0 when there is no emoji (the panel and its rule are left out).
  *
  * @param data - The snapshot.
  * @param titleImage - Whether the top emoji has an image to show as the panel title.
@@ -46,13 +70,14 @@ function emojiPanelHeight(data: Pick<ServerWrapped, "topEmoji">, titleImage: boo
   const rows = emojiRows(data);
   if (rows === 0) return 0;
   const list = rows * CARD_GEOMETRY.line + (rows - 1) * EMOJI_GAP;
-  return titleImage ? Math.max(list, EMOJI_TITLE) : list;
+  return titleImage ? Math.max(list, titleColumnHeight(titleName(data))) : list;
 }
 
 /**
  * Height in px of the server Wrapped card: title, rule, the stat rows (six, plus voice
  * and the busiest-day date when the snapshot has them), the emoji panel when there is
- * an emoji, rule and the closing line, inside the frame.
+ * an emoji (its title column is the image and, when the top emoji has a name, one text
+ * line under it), rule and the closing line, inside the frame.
  *
  * @param data - The snapshot; `voiceHours` null drops the voice row, `busiestDay` adds a
  *   date row, `topEmoji` adds the panel.
@@ -109,12 +134,13 @@ function dayText(day: { date: string; messages: number }): string {
 }
 
 /**
- * One list row of the emoji panel: rank, small image slot, label and uses. A custom emoji
- * keeps its `:name:` label; a unicode emoji with an image shows the image alone, and the
- * `u+1f602` codepoint text appears only when there is no image.
+ * One list row of the emoji panel: rank, small image slot, name and uses. The name is the
+ * emoji's own ({@link emojiName}: a custom emoji's stored name, a unicode emoji's English name),
+ * lowercase, in IBM VGA 16px. A unicode emoji with no known name shows no name.
  */
 function EmojiRow(props: { rank: number; emoji: PanelEmoji; image: string | undefined }) {
   const { emoji, image } = props;
+  const name = emojiName(emoji);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, height: CARD_GEOMETRY.line }}>
       <RankMark rank={props.rank} width={16} />
@@ -122,7 +148,7 @@ function EmojiRow(props: { rank: number; emoji: PanelEmoji; image: string | unde
         {image ? <img src={image} width={EMOJI_ROW_IMAGE} height={EMOJI_ROW_IMAGE} style={{ width: EMOJI_ROW_IMAGE, height: EMOJI_ROW_IMAGE }} /> : null}
       </div>
       <div style={{ display: "flex", flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-        {image && !emoji.emoji.startsWith("custom:") ? null : <Text truncate>{short(emojiLabel(emoji), 24)}</Text>}
+        {name ? <Text truncate>{name}</Text> : null}
       </div>
       <Text tone="foam">{`${num(emoji.count)} use${emoji.count === 1 ? "" : "s"}`}</Text>
     </div>
@@ -130,17 +156,38 @@ function EmojiRow(props: { rank: number; emoji: PanelEmoji; image: string | unde
 }
 
 /**
- * The emoji panel: the top emoji's image as a big title (86px, in a hairline frame) beside
- * a list of the top five with their small images and use counts. Without the top emoji's
- * image there is no title box and the list takes the full width.
+ * The emoji panel: a title column (the top emoji's 86px image in a hairline frame, its name
+ * centred under it in IBM VGA 16px) beside a list of the top five with their small images,
+ * names and use counts. Without the top emoji's image there is no title column and the list
+ * takes the full width. The column is as wide as its name (at most 22 cells, 176px) so the
+ * name is never clipped.
  */
 function EmojiPanel(props: { data: ServerWrapped; images: Record<string, string> }) {
   const list = props.data.topEmoji.slice(0, EMOJI_PANEL_ROWS);
   if (list.length === 0) return null;
   const titleImage = props.images[list[0]!.emoji];
+  const name = titleName(props.data);
   return (
     <div style={{ display: "flex", gap: EMOJI_PANEL_GAP, alignItems: "center" }}>
-      {titleImage ? <ImageFrame src={titleImage} size={EMOJI_TITLE} /> : null}
+      {titleImage ? (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: EMOJI_NAME_GAP,
+            width: Math.max(EMOJI_TITLE, name ? name.length * CELL : 0),
+            flexShrink: 0,
+          }}
+        >
+          <ImageFrame src={titleImage} size={EMOJI_TITLE} />
+          {name ? (
+            <div style={{ display: "flex", justifyContent: "center", height: CARD_GEOMETRY.line }}>
+              <Text>{name}</Text>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <div
         style={{
           display: "flex",
@@ -165,7 +212,7 @@ function EmojiPanel(props: { data: ServerWrapped; images: Record<string, string>
  * a gold Jacquard title, the stat rows (messages, speakers, voice hours, busiest UTC
  * hour, busiest weekday and, when the snapshot has it, the busiest day with its date,
  * top channel, best club), the emoji panel (top five, the top emoji's image as its
- * title) and a rose narrator line. Only the best club is named; the best pair is never
+ * title, its name under it) and a rose narrator line. Only the best club is named; the best pair is never
  * drawn, and neither is the president any more.
  *
  * @param props - {@link WrappedServerCardProps}

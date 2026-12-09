@@ -8,7 +8,7 @@
  *
  * @packageDocumentation
  */
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emojiPngDataUri } from "../emoji-assets.ts";
@@ -150,4 +150,81 @@ export function emojiLabel(emoji: CardEmoji): string {
     .filter((cp) => cp !== 0xfe0f && cp !== 0xfe0e && cp !== 0x200d)
     .map((cp) => `u+${cp.toString(16)}`);
   return points.length > 0 ? points.join(" ") : "emoji";
+}
+
+/** The longest name, in characters, printed under or beside an emoji (22 cells of IBM VGA 16px, 176 px). */
+export const EMOJI_NAME_MAX = 22;
+
+/** Skin tone modifiers, U+1F3FB to U+1F3FF. */
+const SKIN_TONES = /[\u{1F3FB}-\u{1F3FF}]/gu;
+
+/** The English names by emoji with U+FE0F and U+FE0E removed, `null` until first used (and when the package is missing). */
+let nameIndex: Map<string, string> | null | undefined;
+
+/**
+ * Strip the presentation selectors U+FE0F and U+FE0E, so a stored key (which never has them)
+ * and the name data's keys (which usually do) compare equal.
+ *
+ * @param key - A unicode emoji.
+ */
+function stripSelectors(key: string): string {
+  return [...key].filter((ch) => !SELECTORS.has(ch.codePointAt(0)!)).join("");
+}
+
+/**
+ * Load the `unicode-emoji-json` names (MIT, see `THIRD_PARTY.md`) from the installed package, once.
+ * It is read from disk like the Twemoji files, so it never enters the web bundle.
+ *
+ * @returns The map from the emoji without selectors to its name, or null when the package is missing.
+ */
+function loadNameIndex(): Map<string, string> | null {
+  if (nameIndex !== undefined) return nameIndex;
+  try {
+    const file = fileURLToPath(import.meta.resolve("unicode-emoji-json/data-by-emoji.json"));
+    const data = JSON.parse(readFileSync(file, "utf8")) as Record<string, { name?: string }>;
+    const names = new Map<string, string>();
+    for (const [emoji, info] of Object.entries(data)) if (info.name) names.set(stripSelectors(emoji), info.name);
+    nameIndex = names;
+  } catch {
+    nameIndex = null;
+  }
+  return nameIndex;
+}
+
+/**
+ * The English name of a unicode emoji, lowercase: `face with tears of joy`, `flag Japan` becomes
+ * `flag japan`, `keycap 7`. Variation selectors are ignored on both sides. A skin tone is
+ * dropped (`thumbs up` for a medium-toned thumb), since a name with it would not fit the card.
+ *
+ * @param key - The unicode emoji, as stored (U+FE0F removed) or with it.
+ * @returns The name, or null when the data has none or the package is missing.
+ */
+export function unicodeEmojiName(key: string): string | null {
+  const names = loadNameIndex();
+  if (!names) return null;
+  const plain = stripSelectors(key);
+  const name = names.get(plain) ?? names.get(plain.replace(SKIN_TONES, ""));
+  return name ? name.toLowerCase() : null;
+}
+
+/**
+ * The name a card prints for an emoji, cut to {@link EMOJI_NAME_MAX} characters with an ellipsis.
+ * A custom emoji uses its stored name without colons (`pog`, underscores kept) and `custom emoji`
+ * when it has none; a unicode emoji uses {@link unicodeEmojiName}.
+ *
+ * @param emoji - The emoji.
+ * @param max - Most characters (default {@link EMOJI_NAME_MAX}).
+ * @returns The name, or null for a unicode emoji with no known name (the card prints nothing).
+ */
+export function emojiName(emoji: CardEmoji, max = EMOJI_NAME_MAX): string | null {
+  let name: string | null;
+  if (emoji.emoji.startsWith("custom:")) {
+    const custom = emoji.name ? cleanText(emoji.name).toLowerCase() : "";
+    name = custom || "custom emoji";
+  } else {
+    const unicode = unicodeEmojiName(emoji.emoji);
+    name = unicode ? cleanText(unicode) : null;
+  }
+  if (!name) return null;
+  return name.length > max ? `${name.slice(0, max - 1)}…` : name;
 }

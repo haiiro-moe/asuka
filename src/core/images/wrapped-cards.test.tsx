@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as emojiAssets from "../emoji-assets.ts";
-import { emojiImages, emojiLabel, twemojiFileName, unicodeEmojiDataUri } from "./emoji.ts";
+import { EMOJI_NAME_MAX, emojiImages, emojiLabel, emojiName, twemojiFileName, unicodeEmojiDataUri, unicodeEmojiName } from "./emoji.ts";
 import { renderWrappedCardPng, renderWrappedServerCardPng } from "./index.tsx";
 import { wrappedCardHeight } from "./components/wrapped-card.tsx";
 import { wrappedServerCardHeight } from "./components/wrapped-server-card.tsx";
@@ -132,6 +132,48 @@ describe("twemoji images", () => {
   });
 });
 
+describe("emoji names", () => {
+  test("unicode names are English and lowercase", () => {
+    expect(unicodeEmojiName("😂")).toBe("face with tears of joy");
+    expect(unicodeEmojiName("🇯🇵")).toBe("flag japan"); // flag
+    expect(unicodeEmojiName("👨‍👩‍👧‍👦")).toBe("family man, woman, girl, boy"); // ZWJ family
+    expect(unicodeEmojiName("#⃣")).toBe("keycap #"); // keycap, stored without fe0f
+    expect(unicodeEmojiName("7️⃣")).toBe("keycap 7"); // keycap given with fe0f
+    expect(unicodeEmojiName("🏳‍🌈")).toBe("rainbow flag");
+    expect(unicodeEmojiName("❤‍🔥")).toBe("heart on fire");
+  });
+
+  test("a heart is found with and without fe0f", () => {
+    expect(unicodeEmojiName("❤")).toBe("red heart");
+    expect(unicodeEmojiName("❤️")).toBe("red heart");
+  });
+
+  test("a skin tone gives the base name", () => {
+    expect(unicodeEmojiName("👍🏽")).toBe("thumbs up");
+    expect(unicodeEmojiName("👍")).toBe("thumbs up");
+  });
+
+  test("an unknown emoji has no name, not a codepoint", () => {
+    expect(unicodeEmojiName("\u{10FFFF}")).toBeNull();
+    expect(unicodeEmojiName("")).toBeNull();
+    expect(emojiName({ emoji: "\u{10FFFF}", name: null })).toBeNull();
+  });
+
+  test("a custom emoji uses its stored name, lowercase, no colons", () => {
+    expect(emojiName({ emoji: "custom:1", name: "Pog_Champ" })).toBe("pog_champ");
+    expect(emojiName({ emoji: "custom:1", name: null })).toBe("custom emoji");
+    expect(emojiName({ emoji: "custom:1", name: "" })).toBe("custom emoji");
+  });
+
+  test("a long name is cut to the column with an ellipsis", () => {
+    const long = emojiName({ emoji: "custom:1", name: "a_really_long_emoji_name_indeed" })!;
+    expect(long).toHaveLength(EMOJI_NAME_MAX);
+    expect(long.endsWith("…")).toBe(true);
+    expect(emojiName({ emoji: "😂", name: null })).toBe("face with tears of joy"); // exactly 22
+    expect(emojiName({ emoji: "👨‍👩‍👧‍👦", name: null })!.length).toBeLessThanOrEqual(EMOJI_NAME_MAX);
+  });
+});
+
 describe("personal card", () => {
   test("renders with a custom emoji image", async () => {
     withImages();
@@ -198,6 +240,30 @@ describe("server card", () => {
       president: { name: "someone", terms: 1, daysInOffice: 90, serverActivityPercent: 10, elections: 1, candidates: 2 },
     });
     expect(isPng(await renderWrappedServerCardPng(old))).toBe(true);
+  });
+
+  test("renders a PNG with a unicode top emoji and with a custom one, each with its name", async () => {
+    const unicode = await renderWrappedServerCardPng(server([{ emoji: "😂", name: null, count: 9 }]));
+    expect(isPng(unicode)).toBe(true);
+    withImages();
+    const custom = await renderWrappedServerCardPng(server([{ emoji: "custom:1", name: "pog", count: 9 }]));
+    expect(isPng(custom)).toBe(true);
+  });
+
+  test("the name line adds exactly one text line to a lone title image", () => {
+    const one = (emoji: string, name: string | null) => wrappedServerCardHeight(server([{ emoji, name, count: 1 }]), true);
+    const withName = one("custom:1", "pog");
+    const withoutName = one("\u{10FFFF}", null); // unicode emoji with no name: no line
+    // 86 + 4 + 18 against 86, inside the same card chrome.
+    expect(withName - withoutName).toBe(4 + 18);
+    // Without the title image the panel is only the list: one 18px row.
+    expect(wrappedServerCardHeight(server([{ emoji: "custom:1", name: "pog", count: 1 }]), false)).toBe(withoutName - (86 - 18));
+  });
+
+  test("a top five taller than the title column keeps the list height", () => {
+    const five5 = server(five);
+    // list = 5 x 18 + 4 x 4 = 106; title column = 86 + 4 + 18 = 108.
+    expect(wrappedServerCardHeight(five5, true) - wrappedServerCardHeight(five5, false)).toBe(108 - 106);
   });
 
   test("the height grows with the busiest day, the panel and its title image", () => {
