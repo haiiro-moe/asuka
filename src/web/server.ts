@@ -244,7 +244,12 @@ export function startWebServer(pluginRoutes: ApiRoute[], ctx: BotContext) {
         }),
 
       // Timed: requests slower than 500 ms are logged (see core/lag.ts).
-      "/api/*": (req) => timeRoute(req.method, routeLabel(req), () => handleApi(req)),
+      "/api/*": (req, srv) => {
+        // Heavy stats can wait in the read worker for longer than Bun's default 10 s idle limit.
+        // Stay above the worker call limit (60 s) so a 504 can still be delivered.
+        srv.timeout(req, 75);
+        return timeRoute(req.method, routeLabel(req), () => handleApi(req));
+      },
     },
   });
 
