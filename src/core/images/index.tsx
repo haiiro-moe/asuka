@@ -65,9 +65,11 @@ import {
   WrappedServerCard,
   WRAPPED_SERVER_CARD_WIDTH,
   wrappedServerCardHeight,
+  EMOJI_PANEL_ROWS,
   type WrappedServerCardProps,
 } from "./components/wrapped-server-card.tsx";
 import { fetchImageDataUri } from "./util.ts";
+import { emojiImages } from "./emoji.ts";
 import type { ServerWrapped, WrappedData } from "../../plugins/activity/types/wrapped.ts";
 
 export { fetchImageDataUri } from "./util.ts";
@@ -210,22 +212,29 @@ export async function renderWrappedCardPng(
   avatarUrl: string | null = null,
 ): Promise<Buffer | null> {
   const avatarDataUri = avatarUrl ? await fetchImageDataUri(avatarUrl) : null;
-  return tryRenderPng(<WrappedCard data={data} displayName={displayName} avatarDataUri={avatarDataUri} />, {
-    width: WRAPPED_CARD_WIDTH,
-    height: wrappedCardHeight(data),
-  });
+  const top = data.topEmoji[0];
+  const topEmojiDataUri = top ? ((await emojiImages([top.emoji]))[top.emoji] ?? null) : null;
+  return tryRenderPng(
+    <WrappedCard data={data} displayName={displayName} avatarDataUri={avatarDataUri} topEmojiDataUri={topEmojiDataUri} />,
+    {
+      width: WRAPPED_CARD_WIDTH,
+      height: wrappedCardHeight(data),
+    },
+  );
 }
 
 /**
- * The shareable server Wrapped card (whole-server numbers; only the best club and the
- * president are named).
+ * The shareable server Wrapped card (whole-server numbers; only the best club is named).
+ * The images of the top five emoji are fetched first; an emoji without one is drawn as text.
  * Returns the PNG, or null on any render failure so the caller can send its fallback.
  *
  * @param data - The server's Wrapped snapshot.
  */
-export function renderWrappedServerCardPng(data: ServerWrapped): Promise<Buffer | null> {
-  return tryRenderPng(<WrappedServerCard data={data} />, {
+export async function renderWrappedServerCardPng(data: ServerWrapped): Promise<Buffer | null> {
+  const images = await emojiImages(data.topEmoji.slice(0, EMOJI_PANEL_ROWS).map((e) => e.emoji));
+  const top = data.topEmoji[0];
+  return tryRenderPng(<WrappedServerCard data={data} emojiImages={images} />, {
     width: WRAPPED_SERVER_CARD_WIDTH,
-    height: wrappedServerCardHeight(data),
+    height: wrappedServerCardHeight(data, top ? top.emoji in images : false),
   });
 }

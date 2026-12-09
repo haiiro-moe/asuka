@@ -1,6 +1,7 @@
 import type { WrappedData } from "../../../plugins/activity/types/wrapped.ts";
 import { CardFrame, ImageFrame, KeyValue, Rule, StillBackdrop, Text, Title, cleanText } from "./haiiro/index.ts";
 import { CARD_GEOMETRY, PROFILE_WIDTH, framedCardHeight } from "./profile-card.tsx";
+import { emojiLabel } from "../emoji.ts";
 
 /** Width in px of the Wrapped card. */
 export const WRAPPED_CARD_WIDTH = PROFILE_WIDTH;
@@ -35,29 +36,56 @@ export interface WrappedCardProps {
   displayName: string;
   /** Avatar as a PNG/JPEG data URI, or null for the placeholder. */
   avatarDataUri: string | null;
+  /**
+   * The top emoji's image as a PNG data URI (a custom emoji, from `emojiImages`), or
+   * null/left out when it has none: the row then falls back to text.
+   */
+  topEmojiDataUri?: string | null;
 }
+
+/** Side in px of the emoji image in the stat row: one text line. */
+const EMOJI_SIZE = 18;
 
 /** A whole number with thousands separators, e.g. `12,480`. */
 function num(n: number): string {
   return n.toLocaleString("en-US");
 }
 
+/** The use count of the top emoji, e.g. `312 uses`. */
+function usesText(count: number): string {
+  return `${num(count)} use${count === 1 ? "" : "s"}`;
+}
+
 /**
- * The top emoji as text. satori has no emoji font, so a unicode emoji is shown
- * by its use count only; a custom emoji by its `:name:` and count.
+ * The top emoji as text, for when it has no image (satori has no emoji font): a custom
+ * emoji by its `:name:` and count, a unicode emoji by its count only.
  */
 function topEmojiText(data: WrappedData): string {
   const top = data.topEmoji[0];
   if (!top) return "none";
-  const uses = `${num(top.count)} use${top.count === 1 ? "" : "s"}`;
-  const name = top.name ? cleanText(top.name) : "";
-  return name ? `:${name}: ${uses}` : uses;
+  const uses = usesText(top.count);
+  return top.emoji.startsWith("custom:") ? `${emojiLabel(top)} ${uses}` : uses;
+}
+
+/**
+ * The value of the `top emoji` row: the emoji image next to its use count when there is
+ * an image, else {@link topEmojiText}.
+ */
+function topEmojiValue(data: WrappedData, dataUri: string | null | undefined) {
+  const top = data.topEmoji[0];
+  if (!top || !dataUri) return topEmojiText(data);
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <img src={dataUri} width={EMOJI_SIZE} height={EMOJI_SIZE} style={{ width: EMOJI_SIZE, height: EMOJI_SIZE }} />
+      <Text>{usesText(top.count)}</Text>
+    </div>
+  );
 }
 
 /**
  * The shareable Wrapped card in haiiro, labelled `wrapped: ~/<year>`: a gold Jacquard
  * title, the member's full-colour avatar and name, their level, the stat rows
- * (messages, voice hours when voice is ready (`voiceHours` not null), busiest hour and weekday in UTC, top emoji) and a rose
+ * (messages, voice hours when voice is ready (`voiceHours` not null), busiest hour and weekday in UTC, top emoji as its image and count, or as text when it has no image) and a rose
  * narrator line. It shows only the member's own numbers: the soulmate and most-replied-to fields of the
  * snapshot are never drawn, since the card is meant to be shared.
  *
@@ -104,7 +132,7 @@ export function WrappedCard(props: WrappedCardProps) {
           {data.voiceHours === null ? null : <KeyValue label="in voice" value={`${data.voiceHours} h`} tone="foam" />}
           <KeyValue label="your hour" value={hour} />
           <KeyValue label="busiest day" value={data.busiestDay ?? "none"} />
-          <KeyValue label="top emoji" value={topEmojiText(data)} />
+          <KeyValue label="top emoji" value={topEmojiValue(data, props.topEmojiDataUri)} />
         </div>
         <Rule gap={0} />
         <Text tone="rose">{`that is all of it. see you in ${data.year + 1}.`}</Text>
