@@ -28,7 +28,7 @@ The tables (`activity_wrapped_runs`, `activity_wrapped_links`, `activity_wrapped
   the only way to keep anything out of the data.
 - **Naming on the server story**: members are named only in the year's records: the best pair, the
   best club's founder, who sent the first message (never what it said), who was in the longest call
-  and the author of the most reacted message, whoever opted in. No member's personal snapshot is part
+  and the author of the most reacted message (see [wrapped-message.md](wrapped-message.md)), whoever opted in. No member's personal snapshot is part
   of it. Snapshots from before December 2026 also name the president; new ones do not.
 - **Years are UTC calendar years**: from 1 Jan 00:00:00 UTC (inclusive) to the next 1 Jan
   (exclusive). A message at 23:59:59Z on 31 Dec counts for that year. Wrapped runs before the year
@@ -470,15 +470,20 @@ open); a real member or server card is `private, max-age=300`. No shared cache k
 
 `renderWrappedCardPng(data, displayName, avatarUrl?)` draws the member card (640 x
 `WRAPPED_CARD_HEIGHT`, notch `wrapped: ~/<year>`): gold Jacquard title, the full-colour avatar in a
-hairline frame (fetched with `fetchImageDataUri`; pass a PNG URL), name, level, then messages, voice
-hours, busiest UTC hour and weekday, top emoji, and a rose narrator line. It draws only the member's
-own numbers, never the soulmate and most-replied-to fields, because it is meant to be shared. satori
-has no emoji font, so a unicode top emoji is shown by its use count only and a custom one by `:name:`.
+hairline frame (fetched with `fetchImageDataUri`; pass a PNG URL), name, level, then the rows messages,
+in voice (only while voice is ready), your hour (the busiest UTC hour), busiest day (the member's weekday)
+and top emoji, and a rose closing line. The top emoji is its image with the use count; a custom emoji
+with no cached image shows `:name:` and the count, a unicode one the count alone. It draws only the
+member's own numbers, never the soulmate and most-replied-to fields, because it is meant to be shared.
 
-`renderWrappedServerCardPng(data)` draws the server card (640 x `WRAPPED_SERVER_CARD_HEIGHT`, notch
-`wrapped: ~/server/<year>`): messages, speakers, voice hours, busiest hour and weekday, the top
-channel (`thread in #parent` for a thread), the best club and the president. The best pair is never
-drawn. Both renderers return null on failure.
+`renderWrappedServerCardPng(data)` draws the server card (640 x `wrappedServerCardHeight`, notch
+`wrapped: ~/server/<year>`, title `the house, <year>`): rows for messages, voices, in voice (only while
+voice is ready), busiest hour, busiest weekday, busiest day (date and count, only when the snapshot has
+`busiestDay`), top channel (`thread in #parent` for a thread) and best club, then an emoji panel (the top
+emoji's image as an 86px title with its name under it, beside the top five with rank, image, name and
+uses) and a rose closing line. The president is never drawn, even on an older snapshot that still carries
+it, and neither is the best pair. Both renderers return null on failure. How the emoji images are drawn
+is in [../cards.md](../cards.md#wrapped-cards) and [../emoji-images.md](../emoji-images.md).
 
 ## Private wrapped (preview)
 

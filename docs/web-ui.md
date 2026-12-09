@@ -108,6 +108,7 @@ component READMEs are the contract for look and behaviour.
 | `Chip`, `Badge` | Toggle chip, static badge | `on`, `onToggle`, `ariaLabel` |
 | `Swatch` | Colour from data as a swatch | `colour`, `label` |
 | `ImageFrame` | Full-colour image in a hairline frame; `.dith` placeholder when no `src` | `src`, `alt`, `size` |
+| `Emoji` | A unicode emoji as text, a custom one as its cached image with a `:name:` fallback (see [emoji-images.md](emoji-images.md)) | `emoji` (key or `<:name:id>` token), `name`, `size` (16, 24, 32, 64, 86) |
 | `Blobs`, `StandaloneShell` | Backdrop canvas; shell for standalone pages | `where`, `children` |
 | `Empty`, `Loading`, `ErrorLine`, `Saved` | Narrator state lines | `onRetry`, `onDismiss`, `retryLabel` |
 | `StageList` | Multi-step progress (`✓ × …`) | `stages` (`label`, `state`, `error`), `onRetry` |
