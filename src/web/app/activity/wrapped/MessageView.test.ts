@@ -187,7 +187,7 @@ describe("classic message", () => {
 
   test("attachments: image, video, audio, file card, placeholders, spoiler", () => {
     expect(html).toContain(`<img class="mv-img mv-full" src="${media(1)}" alt="a cat"`);
-    expect(html).toMatch(new RegExp(`<video class="mv-video mv-full" src="${media(2)}" controls="" preload="metadata"`));
+    expect(html).toMatch(new RegExp(`<video class="mv-video mv-full" src="${media(2)}" width="640" height="480" controls="" preload="metadata"`));
     expect(html).toMatch(new RegExp(`<audio src="${media(3)}" controls="" preload="metadata"`));
     expect(html).toContain("report.pdf");
     expect(html).toContain(`href="${media(4)}"`);
@@ -222,7 +222,7 @@ describe("classic message", () => {
   });
 
   test("a GIF plays as a muted loop; a bare image link is the image", () => {
-    expect(html).toMatch(new RegExp(`<video class="mv-video mv-full" src="${media(13)}" autoplay="" loop="" muted=""`, "i"));
+    expect(html).toMatch(new RegExp(`<video class="mv-video mv-full" src="${media(13)}" width="100" height="80" autoplay="" loop="" muted=""`, "i"));
     expect(html).toContain(`src="${media(14)}"`);
   });
 
@@ -317,5 +317,22 @@ describe("robustness", () => {
 
   test("one reaction is singular", () => {
     expect(render(wrap({ content: "x" }, { reactions: 1 }))).toContain("1 member reacted");
+  });
+});
+
+describe("MessageView media sizing", () => {
+  test("media are limited by the slide's measured room, not a fixed height, and never cropped", async () => {
+    const css = await Bun.file(new URL("./message-view.css", import.meta.url)).text();
+    expect(css).not.toContain("max-height: 320px");
+    for (const cls of ["mv-full", "mv-tile", "mv-sticker"]) {
+      const rule = css.match(new RegExp(`\\.${cls} \\{[^}]*\\}`))?.[0] ?? "";
+      expect(rule).toContain("max-height: var(--mv-media-max, none)");
+      expect(rule).toContain("object-fit: contain");
+    }
+  });
+
+  test("a video carries its stored pixel size, so its shape is known before it loads", () => {
+    const html = render(classic);
+    expect(html).toMatch(/<video class="mv-video mv-full"[^>]* width="640" height="480"/);
   });
 });
